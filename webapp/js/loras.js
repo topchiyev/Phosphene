@@ -1439,6 +1439,7 @@ function _renderCharsAppliedNote() {
   const note = document.getElementById('charsAppliedNote');
   const voicePill = document.getElementById('noVoicePill');
   const _clearNoVoice = () => {
+    if (globalThis.h3Media?.active()) return;
     const cb = document.getElementById('noVoice');
     if (cb) cb.checked = false;
   };

@@ -23,6 +23,7 @@ def main() -> None:
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     sys.path.insert(0, here)
     from h3_refs import match_size
+    from scripts.h3_previs import install
     # Neither the Studio's root nor its scripts/ folder (Python put this script's folder first)
     # may shadow the engine's modules when its runner imports them.
     scripts = os.path.dirname(os.path.abspath(__file__))
@@ -42,6 +43,12 @@ def main() -> None:
     reference.prepare_reference_image = prepare
     runner = os.path.join(engine, "scripts", "generate_staged.py")
     sys.argv = [runner] + sys.argv[4:]
+    if sys.argv[1:2] == ["--previs"]:
+        video, start, end = sys.argv[2:5]
+        del sys.argv[1:5]
+        main = runpy.run_path(runner)["main"]
+        install(main.__globals__, video, float(start), float(end))
+        raise SystemExit(main())
     runpy.run_path(runner, run_name="__main__")
 
 

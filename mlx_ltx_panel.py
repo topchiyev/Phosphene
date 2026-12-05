@@ -17908,6 +17908,7 @@ def h3_refs_status() -> dict:
         "missing": paths.get("missing") or [],
         "gb": spec["gb"], "download_gb": plan["download_gb"],
         "max_pictures": int((spec or {}).get("max_pictures") or h3_refs.MAX_PICTURES),
+        "previs": h3_previs_supported(),
         "forwards": max(1, int((spec or {}).get("steps") or 5) - 1),
         "modes": list(h3_refs.MODES), "name": h3_refs.NAME,
         "credit": (spec or {}).get("credit"), "license": (spec or {}).get("license"),
@@ -44499,6 +44500,104 @@ def h3_refs_incompatible_settings(params: dict) -> list[str]:
     return bad
 
 
+def h3_previs_duration(path: Path) -> float:
+    if path.suffix.lower() not in (".mp4", ".mov", ".webm", ".m4v"):
+        raise ValueError("Choose an MP4, MOV or WebM video.")
+    try:
+        probe = subprocess.check_output([
+            str(FFPROBE), "-v", "error", "-protocol_whitelist", "file,pipe",
+            "-select_streams", "v:0", "-show_entries", "stream=duration:format=duration",
+            "-of", "json", str(path.resolve()),
+        ], timeout=15, stderr=subprocess.DEVNULL)
+        info = json.loads(probe)
+        duration = float(info["streams"][0].get("duration") or info["format"]["duration"])
+        if math.isfinite(duration) and duration >= 2:
+            return duration
+    except (OSError, subprocess.SubprocessError, KeyError, IndexError, ValueError):
+        pass
+    raise ValueError("Choose a readable previs video at least 2 seconds long.")
+
+
+def validate_h3_media(p: dict, media: dict) -> None:
+    refs = h3_refs.active_refs(media)
+    if p.get("engine") != "h3" or p.get("mode") != "t2v":
+        raise ValueError("The H3 References editor requires Hailuo H3 Text mode.")
+    if bool(p.get("h3_refs")) != bool(refs or media["video"]):
+        raise ValueError("The saved model and reference files disagree. Reopen the media editor.")
+    h3_refs.resolve_tags(p.get("prompt") or "", media)
+    if p.get("h3_refs") and (int(p.get("frames") or 124) > 124 or p.get("h3_chain_windows", 1) > 1):
+        raise ValueError("Choose a single clip of up to 5 seconds for References.")
+    if p.get("voice_route") == "h3_reference" and (len(refs) > 2 or media["video"]):
+        raise ValueError("Voice sample supports up to two pictures and no previs. Choose Voice pass.")
+    for key in ("start", "end"):
+        if media[key] and not _h3_runner_has_flag("--first-frame" if key == "start" else "--last-frame"):
+            raise ValueError("Update the H3 runner to use endpoint frames.")
+    images = [(k, media[k]) for k in ("start", "end") if media[k]]
+    images.extend((f"image{s['id']}", s["path"]) for s in refs)
+    for key, src in images:
+        path = Path(src)
+        if not path.is_file():
+            raise ValueError(f"@{key}: locate {path.name} or remove the slot.")
+        error = h3_reference_image_error(path)
+        if not error and key.startswith("image"):
+            error = h3_refs.picture_shape_error(path, int(key[5:]))
+        if error:
+            raise ValueError(f"@{key}: {error}")
+    if media["video"]:
+        path = Path(media["video"]).resolve()
+        if not path.is_file() or not any(path.is_relative_to(root.resolve()) for root in [UPLOADS, *output_roots()]):
+            raise ValueError(f"@video1: upload {path.name} again.")
+        if media["out"] > h3_previs_duration(path) + 0.01:
+            raise ValueError("The selected previs interval extends beyond the video.")
+        if not h3_previs_supported():
+            raise ValueError("Update the H3 runner to use video references.")
+
+
+def h3_previs_supported() -> bool:
+    return (h3_refs_runner_supported() and _h3_runner_has_flag("--admission-only")
+            and (H3_ROOT / "minimax_h3_mlx" / "conditioning.py").is_file())
+
+
+def h3_media_estimate(data: dict) -> dict:
+    media = h3_refs.parse_media(data.get("h3_media"))
+    if not media or not h3_available():
+        return {"verdict": "unknown"}
+    tier = H3_TIERS.get(str(data.get("h3_tier")))
+    if not tier:
+        raise ValueError("Select an H3 quality and duration.")
+    refs = [s["path"] for s in h3_refs.active_refs(media)]
+    use_refs = bool(refs or media["video"])
+    frames = int(tier["frames"])
+    p = dict(engine="h3", mode="t2v", prompt=str(data.get("prompt") or "Shot"),
+             frames=frames, h3_refs=use_refs)
+    validate_h3_media(p, media)
+    if not use_refs and not (media["start"] or media["end"]):
+        return {"verdict": "standard"}
+    paths, pack = h3_paths(), h3_refs_paths()
+    if use_refs and not pack["files_ok"]:
+        return {"verdict": "unknown", "message": "Install References to check memory."}
+    if not use_refs and (tier.get("chain_windows", 1) > 1 or h3_dit_choice()[0] != "q8"):
+        return {"verdict": "unknown"}
+    dit = pack["pack"] if use_refs else h3_dit_choice()[1]
+    adapter = h3_refs.argv(pack, h3_refs_spec(), refs) if use_refs else []
+    w, h = int(tier["width"]), int(tier["height"])
+    if data.get("h3_orientation") == "portrait":
+        w, h = h, w
+    prompt = h3_refs.prompt(h3_refs.resolve_tags(p["prompt"], media), len(refs), media)
+    with tempfile.TemporaryDirectory() as directory:
+        cmd = [str(paths["python"]), str(ROOT / "scripts/h3_refs_run.py"), str(H3_ROOT), str(w), str(h),
+               *h3_refs.previs_args(media), prompt, "--dit", str(dit),
+               "--compact-root", str(paths["compact_root"]), "--text-config", str(paths["text_config"]),
+               "--frames", str(frames), "--width", str(w), "--height", str(h),
+               "--low-memory", "auto", "--memory-gb", str(h3_memory_budget()[0]),
+               "--metrics", os.path.join(directory, "check.json"), "-o", os.path.join(directory, "check.mp4"),
+               *adapter]
+        for key, flag in (("start", "--first-frame"), ("end", "--last-frame")):
+            if media[key]:
+                cmd.extend([flag, media[key]])
+        return h3_admission_check(cmd, None, str(H3_ROOT))
+
+
 def h3_refs_settings_refusal(params: dict) -> str | None:
     """Why a References job's selected settings cannot be queued as-is, or None."""
     p = params or {}
@@ -45584,6 +45683,18 @@ def make_job(form: dict[str, list[str]] | dict[str, str], *,
     _h3_reference2 = (f("h3_reference2", "") or "").strip()
     _h3_reference3 = (f("h3_reference3", "") or "").strip()
     _h3_refs = f("h3_refs", "").strip().lower() in ("1", "true", "on", "yes")
+    media = h3_refs.parse_media(f("h3_media", "")) if _engine == "h3" else None
+    if media:
+        if mode_in != "t2v":
+            raise ValueError("Use H3 Text mode with the References editor.")
+        for key in ("start", "end", "video"):
+            media[key] = copy_attached_reference(media[key])
+        for slot in media["refs"]:
+            slot["path"] = copy_attached_reference(slot["path"])
+        active = h3_refs.active_refs(media)
+        _h3_refs = bool(active or media["video"])
+        _h3_reference, _h3_reference2, _h3_reference3 = (
+            [slot["path"] for slot in active] + ["", "", ""])[:3]
     _h3_audio_trim_confirmed = (f("h3_audio_trim_confirmed", "") or "").strip().lower() in ("1", "true", "on", "yes")
     _h3_chain_prompts: list[str] = []
     if _engine == "h3":
@@ -45998,6 +46109,7 @@ def make_job(form: dict[str, list[str]] | dict[str, str], *,
             "h3_reference": (_h3_reference if (_engine == "h3" and mode_in in H3_REFERENCE_MODES)
                              else ""),
             # References: the switch and pictures 2 and 3.
+            "h3_media": media,
             "h3_refs": bool(_h3_refs and _engine == "h3" and mode_in in h3_refs.MODES),
             "h3_reference2": (_h3_reference2 if (_h3_refs and _engine == "h3" and mode_in in h3_refs.MODES)
                               else ""),
@@ -46807,6 +46919,20 @@ def make_job(form: dict[str, list[str]] | dict[str, str], *,
             job["params"]["negative_prompt"] = f"{existing_neg}, {lora_artifact_neg}"
         else:
             job["params"]["negative_prompt"] = lora_artifact_neg
+    if media:
+        validate_h3_media(job["params"], media)
+        # The render prompt may include sound constraints and dialogue markup.
+        # Save the editor values verbatim, including whitespace, for Load Params.
+        for key in ("prompt_plain", "negative_prompt"):
+            raw = form.get(key)
+            if isinstance(raw, list):
+                raw = raw[0] if raw else None
+            if isinstance(raw, str) and (key != "prompt_plain" or override_prompt is None):
+                job["params"][key] = raw
+        for key in ("no_voice", "no_music"):
+            job["params"][key] = f(key, "").lower() in ("on", "true", "1", "yes")
+        job["params"]["dialogue_lang"] = f("dialogue_lang", "")
+        job["params"]["h3_voice_choice"] = f("voice_id", "inherit")
     return job
 
 
@@ -50113,6 +50239,12 @@ def run_h3_job_inner(job: dict) -> None:
     # (a missing Fast adapter must not stop a References clip), without silently clearing the
     # requested flags before the References warning logic below can inspect and report them.
     _refs_mode = bool(p.get("h3_refs") and mode in h3_refs.MODES)
+    media = h3_refs.parse_media(p.get("h3_media"))
+    if media:
+        validate_h3_media(p, media)
+        prompt = h3_refs.resolve_tags(prompt, media)
+        chain_prompts = [h3_refs.resolve_tags(x, media) for x in chain_prompts]
+
     _refs_ignored_flags = [
         label for _k, label in H3_REFS_INCOMPATIBLE_FLAGS
         if _refs_mode and bool(p.get(_k))
@@ -50406,6 +50538,12 @@ def run_h3_job_inner(job: dict) -> None:
     if _guards_applied:
         push("[h3] prompt guards: " + ", ".join(_guards_applied))
     mode_argv: list[str] = plan["argv"]
+    if media:
+        if media["start"]:
+            first_frame = _h3_fit_first_frame(Path(media["start"]), width, height, job["id"], _job_crop_focus(p))
+        if media["end"]:
+            mode_argv.extend(["--last-frame", media["end"]])
+
     if plan.get("first_frame") is not None:
         first_frame = plan["first_frame"]
     chain_windows = plan["chain_windows"]
@@ -50523,8 +50661,9 @@ def run_h3_job_inner(job: dict) -> None:
                 and any(str(p.get(k) or "").strip() for k in ("h3_reference2", "h3_reference3"))):
             raise RuntimeError("Picture 1 is empty. Put your first picture in Picture 1 (your prompt "
                                "calls them Picture 1, 2 and 3 in that order), then render again.")
-        for _n, _key in enumerate(("h3_reference", "h3_reference2", "h3_reference3"), start=1):
-            _src = str(p.get(_key) or "").strip()
+        sources = ([slot["path"] for slot in h3_refs.active_refs(media)] if media else
+                   [str(p.get(k) or "").strip() for k in ("h3_reference", "h3_reference2", "h3_reference3")])
+        for _n, _src in enumerate(sources, start=1):
             if not _src:
                 continue
             if not Path(_src).is_file():
@@ -50535,8 +50674,8 @@ def run_h3_job_inner(job: dict) -> None:
                 raise RuntimeError(_err)
             refs_pictures.append(Path(_src))
         refs_pictures = refs_pictures[:int(refs_spec.get("max_pictures") or h3_refs.MAX_PICTURES)]
-        if not refs_pictures:
-            raise RuntimeError(f"{h3_refs.NAME} needs at least one picture.")
+        if not refs_pictures and not (media and media["video"]):
+            raise RuntimeError(f"{h3_refs.NAME} needs at least one picture or a previs.")
         _refs_ignored = list(_refs_ignored_flags)
         if user_lora is not None:
             _refs_ignored.append("LoRAs")
@@ -50552,7 +50691,7 @@ def run_h3_job_inner(job: dict) -> None:
     p["h3_refs_used"] = [str(x) for x in refs_pictures]
     # The two Pro drafts (h3_drafts.py): the Studio's draft wrapper runs the same pinned runner
     # with the two-step add-on and its own small decoder. Every other speed choice is off.
-    _pro_draft = bool(tier.get("pro_draft")) and not refs_pictures
+    _pro_draft = bool(tier.get("pro_draft")) and not _refs_mode
     _draft_spec = _draft_paths = None
     if _pro_draft:
         _d_ok, _d_why, _d_code = h3_drafts_gate(tier)
@@ -50579,10 +50718,11 @@ def run_h3_job_inner(job: dict) -> None:
         *hostinfo.keep_awake_prefix(),
         str(paths["python"]), str(paths["runner"]),
     ]
-    if refs_pictures:
+    if _refs_mode:
         # References: a small Studio wrapper sizes each picture the way the reference adapter
         # was distilled, then runs the same pinned runner (the engine checkout is untouched).
         cmd[-1:] = [str(ROOT / "scripts" / "h3_refs_run.py"), str(H3_ROOT), str(width), str(height)]
+        cmd += h3_refs.previs_args(media)
         if p.get("voice_route") == "h3_reference":
             from voices import VoiceLibrary
             _voice_sample = Path(p.get("voice_sample") or VoiceLibrary(STATE_DIR).sample(p["voice_id"]))
@@ -50599,6 +50739,7 @@ def run_h3_job_inner(job: dict) -> None:
     # runner ("with both, which one a window should use is a guess"), so the
     # positional argument is dropped entirely on the shot-list path. Everything
     # else about the argv is identical.
+    prompt_index = len(cmd) if chain_prompts_path is None else None
     if chain_prompts_path is None:
         cmd.append(prompt)
     # Hailuo H3 small pack (h3_pack_choice): the Q6 video model and the Gemma text
@@ -50631,7 +50772,7 @@ def run_h3_job_inner(job: dict) -> None:
              f"{SYSTEM_RAM_GB:.0f} GB and the full engine needs {H3_MIN_RAM_GB:.0f} GB "
              "— rendering with the compact Q8 engine instead.")
     _dit_path = _dit_q8 if (_dit_kind in ("q8", "q6") and _dit_q8 is not None) else paths["dit"]
-    if refs_pictures:
+    if _refs_mode:
         _dit_path = refs_paths["pack"]
     cmd += [
         "--dit", str(_dit_path),
@@ -50706,7 +50847,7 @@ def run_h3_job_inner(job: dict) -> None:
     # admission, and enables the runner's 1-tile VAE decode OOM retry.
     # Single-file bf16 checkpoints stay off --low-memory because
     # memory_plan.checkpoint_sizes only reads sharded directories.
-    _h3_lowmem_streamable = bool(_dit_kind in ("q8", "q6") or refs_pictures)
+    _h3_lowmem_streamable = bool(_dit_kind in ("q8", "q6") or _refs_mode)
     # Not on a Pro draft: its add-on replaces whole layers that a streamed model would overwrite;
     # the drafts are only offered where the model fits in memory (h3_drafts.MIN_RAM_GB).
     if ((SYSTEM_RAM_GB < H3_MIN_RAM_GB or _h3_lowmem_streamable)
@@ -50721,7 +50862,7 @@ def run_h3_job_inner(job: dict) -> None:
     _pc_prompt = (chain_prompts[0]
                   if (chain_prompts_path is not None and chain_prompts) else prompt)
     # (References: the pictures are part of what is encoded, so no prompt cache.)
-    _pc = h3_prompt_cache_path(_pc_prompt, first_frame) if (h3_supports_prompt_cache() and not refs_pictures) else None
+    _pc = h3_prompt_cache_path(_pc_prompt, first_frame) if (h3_supports_prompt_cache() and not _refs_mode and not (media and media["end"])) else None
     if _pc is not None and _small is not None:
         # The small pack's text rows are not the full encoder's: its entries get their own key.
         _pc = h3_prompt_cache_path(_pc_prompt, first_frame, salt=h3_small_cache_salt(_small))
@@ -50787,7 +50928,8 @@ def run_h3_job_inner(job: dict) -> None:
     # window; the cache is a few hundred MB and rides the output's lifecycle.
     stage_a_path = None
     if (tier.get("draft") and chain_windows == 1 and h3_supports_stage_a()
-            and not _pro_draft and mode in ("t2v", "i2v")):
+            and not _pro_draft and mode in ("t2v", "i2v")
+            and not (media and (media["end"] or media["video"]))):
         stage_a_path = out_path.with_suffix(".stage_a")
         cmd += ["--save-stage-a", str(stage_a_path)]
     if turbo:
@@ -50844,17 +50986,17 @@ def run_h3_job_inner(job: dict) -> None:
     if _pro_draft and _ref_src:
         push(f"[h3] {tier['quality_label']} does not keep a face - rendering without it.")
         _ref_src = ""
-    if refs_pictures:
+    if _refs_mode:
         # References: the reference model's own prompt layout names each picture.
         cmd += h3_refs.argv(refs_paths, refs_spec, refs_pictures)
-        if prompt in cmd:
-            _refs_prompt = h3_refs.prompt(prompt, len(refs_pictures))
+        if prompt_index is not None:
+            _refs_prompt = h3_refs.prompt(prompt, len(refs_pictures), media)
             if p.get("voice_route") == "h3_reference":
                 _refs_prompt = _refs_prompt.replace("retention_analysis:\n",
                     "retention_analysis:\n<Audio 1>: reference - use the voice timbre from <Audio 1> for the spoken lines.\n", 1)
                 _refs_prompt = _refs_prompt.replace("\n\nsummary:",
                     "\n<Audio 1> is the voice timbre reference for <Subject 1>'s voice.\n\nsummary:", 1)
-            cmd[cmd.index(prompt)] = _refs_prompt
+            cmd[prompt_index] = _refs_prompt
         push(f"[h3] {h3_refs.NAME}: {len(refs_pictures)} picture(s) with {refs_spec['credit']} (MLX).")
         _ref_src = ""
     if _ref_src and mode in H3_REFERENCE_MODES:
@@ -50920,7 +51062,7 @@ def run_h3_job_inner(job: dict) -> None:
         if (_small["pictures"] == "full-encoder" and _small["encoder"] is None
                 and h3_cmd_has_pictures(cmd)):
             raise RenderRefused("h3_text_encoder", h3_small_picture_refusal_message())
-        cmd = h3_small_argv(cmd, str(paths["python"]), _small, swap_dit=not refs_pictures)
+        cmd = h3_small_argv(cmd, str(paths["python"]), _small, swap_dit=not _refs_mode)
         if _small.get("kind") == "q4":
             push("[h3] Hailuo H3 Compact pack: Q6 video model, text read by the H3 text encoder "
                  "at 4-bit (pictures included)")
@@ -52763,7 +52905,7 @@ def queue_update_job(job_id: str, form: dict) -> dict:
                              "be rendering or finished."}
         try:
             fresh = make_job(form)
-        except CharacterRequestError as exc:
+        except (CharacterRequestError, ValueError) as exc:
             return {"ok": False, "error": str(exc)}
         # 4.17 Codex SAFETY-4: the form re-derives every field it HAS; what it
         # cannot express (where the job came from, a storyboard session tag,

@@ -541,8 +541,14 @@ The adapter costs ~4% per forward (runtime low-rank matmul) and ~1.8 GiB.
 "Run" peak is the Q8 text encoder phase, which the prompt cache skips. Whisper reads the
 scripted lines back verbatim on both test clips.
 
-**References with Pika H3 Flex.** In Studio, choose Hailuo H3 and Text, add up to
-three pictures, and select **References · Pika H3 Flex**. This mode uses the
+**References with Pika H3 Flex.** In Studio, choose Hailuo H3 and Text, then
+enable **References & previs** above the prompt. Add up to nine pictures and
+optionally set either or both endpoint frames. One silent video reference can
+guide motion. Select a 2–15 second interval to fit to a single output window
+of up to five seconds. Combined frame and video conditioning is experimental.
+Hover over a thumbnail to see its model label. Click its tag to insert
+`@image1` through `@image9`, `@start`, `@end` or `@video1`.
+With pictures or a video reference, this mode uses the
 separate `h3-ref2va-q8` pack and Pika's public `ref2va/adapter.safetensors`.
 **Get References** builds missing assets in the Hailuo H3 models folder. An
 existing Q8 pack is reused. This mode checks acceptance of the MiniMax H3

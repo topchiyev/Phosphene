@@ -18686,3 +18686,41 @@ html[dir="rtl"] #remakeSection .rmk-arrow { transform: scaleX(-1); }
    never struck through like a cell this Mac cannot render. */
 #h3QualityGroup .q-chip.pro-locked { text-decoration-line: none; }
 #h3QualityGroup .q-chip.pro-locked .ql-tier { font-style: normal; }
+
+/* H3 media editor shares the prompt's column, including in the narrow layout. */
+body.hm-on #picturesSection, body.hm-on #h3RefSection { display: none !important; }
+#h3MediaEditor { margin: 6px 0 12px; padding: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-2); font-size: 13px; }
+#h3MediaEditor [hidden], #h3MediaEditor[hidden] { display: none !important; }
+#h3MediaEditor label { color: var(--text); margin: 0; font-size: 13px; text-transform: none; }
+#h3MediaEditor small, .hm-heading span { color: var(--muted); font-size: 12px; }
+.hm-heading, .hm-row, .hm-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+#h3MediaEditor .hm-heading { cursor: pointer; font-weight: 600; display: flex; }
+.hm-heading input { width: auto; margin: 0; }
+.hm-heading span { margin-left: auto; font-weight: normal; }
+#hmBody { display: grid; grid-template-columns: minmax(0,1fr); gap: 10px; margin-top: 12px; }
+.hm-anchors, .hm-grid { display: grid; gap: 8px; grid-template-columns: repeat(2,minmax(0,1fr)); }
+.hm-grid { grid-template-columns: repeat(auto-fill,minmax(min(120px,100%),1fr)); }
+.hm-grid:empty { display: none; }
+.hm-row { justify-content: space-between; }
+#h3MediaEditor button, #hmCount, #hmTrim input {
+  color: var(--text); background: var(--panel-2); border: 1px solid var(--border);
+  border-radius: 6px; font: inherit; padding: 5px 8px; width: auto;
+}
+#h3MediaEditor button:hover, #h3MediaEditor button:focus-visible { border-color: var(--accent); }
+.hm-card { position: relative; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+#h3MediaEditor .hm-pick { border-style: dashed; width: 100%; height: 70px; padding: 2px; overflow: hidden; overflow-wrap: anywhere; }
+#h3MediaEditor .hm-pick:has(img) { border-style: solid; }
+.hm-pick img { width: 100%; height: 100%; object-fit: contain; }
+#hmVideo .hm-card { flex-direction: row; align-items: center; }
+#hmVideo .hm-pick { height: 36px; flex: 1; min-width: 0; white-space: nowrap; text-overflow: ellipsis; }
+.hm-actions { gap: 1px; }
+#h3MediaEditor .hm-actions button { padding: 2px 4px; font-size: 14px; background: transparent; min-width: 0; }
+#h3MediaEditor .hm-actions button:first-child { margin-right: auto; font-size: 12px; color: var(--accent-bright); }
+.hm-tip { display: none; position: absolute; bottom: 100%; left: 0; width: 100%; padding: 6px; background: var(--panel); color: var(--text); font-size: 12px; border: 1px solid var(--accent); border-radius: 6px; z-index: 5; pointer-events: none; }
+.hm-card:hover .hm-tip, .hm-card:focus-within .hm-tip { display: block; }
+#hmTrim input { width: 85px; max-width: 100%; }
+#hmTrim video { display: block; margin: 4px 0; width: 100%; height: 90px; object-fit: contain; background: var(--bg); border-radius: 6px; }
+.hm-status { border-top: 1px solid var(--border); padding-top: 7px; }
+#hmMemory { flex: 1; }
+#hmMemory.hm-warning, #hmError { color: #f3bc67; overflow-wrap: anywhere; }
+html[data-theme="light"] #hmMemory.hm-warning, html[data-theme="light"] #hmError { color: #8b4800; }

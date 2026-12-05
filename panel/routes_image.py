@@ -526,6 +526,20 @@ def post_h3_drafts_install(h, path, qs, ctype) -> None:
     h._json(result, 202)
 
 # ====== Hailuo H3 · References - public Ref2VA model and Pika H3 Flex adapter.
+@post("/h3/references/estimate")
+def post_h3_references_estimate(h, path, qs, ctype) -> None:
+    request = h._read_form_body()
+    if request is None:
+        return
+    try:
+        data = P.json.loads(request[0])
+        if not isinstance(data, dict):
+            raise ValueError("Expected an H3 media recipe.")
+        h._json(P.h3_media_estimate(data))
+    except ValueError as exc:
+        h._json({"verdict": "invalid", "message": str(exc)})
+
+
 @post("/h3/references/install")
 def post_h3_references_install(h, path, qs, ctype) -> None:
     P.h3_status_invalidate()

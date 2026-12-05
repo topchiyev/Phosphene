@@ -1592,6 +1592,33 @@
           <button type="button" class="help-dot" data-help="promptHelp" aria-expanded="false" aria-label="More info" data-i18n-aria-label="help.more_info">?</button>
         </div>
         <div class="help-pop" id="promptHelp" hidden></div>
+        <section id="h3MediaEditor" hidden aria-label="H3 References and previs">
+          <label class="hm-heading"><input type="checkbox" id="hmEnabled"> References &amp; previs <span>Pika H3 Flex · up to 9 images</span></label>
+          <input type="hidden" name="h3_media" id="hmRecipe" disabled>
+          <div id="hmBody" hidden>
+            <div id="hmAnchors" class="hm-anchors"></div>
+            <div class="hm-row">
+              <label>Reference slots <select id="hmCount"></select></label>
+              <button id="hmAdd" type="button">Add images…</button>
+            </div>
+            <div id="hmRefs" class="hm-grid"></div>
+            <small id="hmParked" hidden></small>
+            <div id="hmVideo"></div>
+            <div id="hmTrim" hidden>
+              <div class="hm-anchors">
+                <label>From (s) <input id="hmIn" type="number" step="any"><video muted playsinline preload="auto" aria-label="Start of previs"></video></label>
+                <label>To (s) <input id="hmOut" type="number" step="any"><video muted playsinline preload="auto" aria-label="End of previs"></video></label>
+              </div>
+              <small>Choose 2–15 seconds. Motion is fitted to the clip length. Source audio is ignored.</small>
+            </div>
+            <small id="hmExperiment" hidden>Experimental · frames and previs may guide the camera in different directions.</small>
+            <div class="hm-row hm-status">
+              <span id="hmMemory" role="status" aria-live="polite"></span>
+              <button id="hmCheck" type="button">Recheck</button>
+            </div>
+            <div id="hmError" role="alert" hidden></div>
+          </div>
+        </section>
         <textarea name="prompt" id="prompt" class="composer-prompt"
                   oninput="updateLangHint()" aria-label="Describe your shot"
                   placeholder="Describe the shot: action, camera, sound" data-i18n-placeholder="prompt.placeholder.describe_the_shot" data-i18n-aria-label="prompt.aria-label.describe_your_shot"></textarea>
@@ -8521,6 +8548,7 @@ const BOOT = __BOOTSTRAP__;</script>
 <script type="module" src="/webapp/js/characters.js"></script>
 <script type="module" src="/webapp/js/capabilities.js"></script>
 <script type="module" src="/webapp/js/engines.js"></script>
+<script type="module" src="/webapp/js/h3_media.js"></script>
 <script type="module" src="/webapp/js/queue.js"></script>
 <script type="module" src="/webapp/js/settings.js"></script>
 <script type="module" src="/webapp/js/models.js"></script>

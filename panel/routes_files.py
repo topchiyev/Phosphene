@@ -1190,7 +1190,7 @@ def post_upload(h, path, qs, ctype) -> None:
         # (reference images for i2v, audio clips for i2v_clean_audio,
         # whatever). Originally `image` only; `audio` added 2026-05-16
         # for Characters-tab i2v_clean_audio uploads.
-        field_name = "image" if "image" in form else ("audio" if "audio" in form else None)
+        field_name = next((k for k in ("image", "audio", "previs") if k in form), None)
         if field_name is None:
             h._json({"error": "no field 'image' or 'audio'"}, 400); return
         fld = form[field_name]
@@ -1200,6 +1200,8 @@ def post_upload(h, path, qs, ctype) -> None:
         raw = fld.file.read()
         _orig = P.Path(fld.filename)
         out_ext = _orig.suffix
+        if field_name == "previs" and out_ext.lower() not in (".mp4", ".mov", ".webm", ".m4v"):
+            h._json({"error": "Choose an MP4, MOV or WebM video."}, 400); return
         # SYS-01/SYS-02: normalize every picked IMAGE (not the audio field —
         # i2v_clean_audio's external track shares this endpoint) once, here,
         # before it ever reaches a picker preview, a render, or a thumbnail.
@@ -1235,6 +1237,13 @@ def post_upload(h, path, qs, ctype) -> None:
         dest = P.UPLOADS / f"{int(P.time.time()*1000)}_{safe_name}"
         dest.write_bytes(raw)
         resp = {"ok": True, "path": str(dest)}
+        if field_name == "previs":
+            try:
+                resp["duration_sec"] = P.h3_previs_duration(dest)
+            except ValueError as exc:
+                dest.unlink(missing_ok=True)
+                h._json({"error": str(exc)}, 400)
+                return
         # Audio duration (VA-03): the A2V form's Duration slider and Audio
         # start have always been blind to the length of what was just
         # dropped — an uploaded 4s vocal silently defaulted to a 7s render,

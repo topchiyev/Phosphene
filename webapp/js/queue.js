@@ -138,7 +138,7 @@ function h3FinishFieldsFromSidecar(p, tierKey) {
     h3_tier: target.key,
     h3_quality: target.quality,
     h3_length: target.length,
-    prompt: String(p.prompt || ''),
+    prompt: String((p.h3_media && p.prompt_plain) || p.prompt || ''),
     negative_prompt: String(p.negative_prompt || ''),
     seed: seed,
     // Export canvas: '' lets the target quality pick its own default (e.g.
@@ -182,6 +182,7 @@ function h3FinishFieldsFromSidecar(p, tierKey) {
     h3_reference: (typeof p.h3_reference === 'string') ? p.h3_reference : '',
     // References carry over too: the same pictures on the same model.
     h3_refs: p.h3_refs === true,
+    h3_media: p.h3_media,
     h3_reference2: (typeof p.h3_reference2 === 'string') ? p.h3_reference2 : '',
     h3_reference3: (typeof p.h3_reference3 === 'string') ? p.h3_reference3 : '',
     // The shot list carries over, and it is safe to: Finish means SAME LENGTH,
@@ -367,7 +368,7 @@ async function h3FinishActive() {
   if (typeof pickerSetImage === 'function' && document.getElementById('h3_reference')) {
     try { pickerSetImage('h3_reference', fields.h3_reference || '', { snapAspect: false }); } catch (e) {}
   }
-  if (typeof _h3RefsRestore === "function") _h3RefsRestore(fields.h3_refs, fields.h3_reference2, fields.h3_reference3);
+  if (typeof _h3RefsRestore === "function") _h3RefsRestore(fields.h3_refs, fields.h3_reference2, fields.h3_reference3, fields.h3_media);
   // Shape LAST of the H3 controls: setH3Tier stamps width/height/frames/steps
   // from the cell table, so anything geometry-related set after it would be
   // fighting the source of truth. The LENGTH inside `fields.h3_tier` is the
@@ -2443,6 +2444,7 @@ function _h3RefsStepText(info) {
   return T('queue.h3_refs_step_start', 'Starting');
 }
 function _h3RefsUpdate() {
+  globalThis.h3Media?.sync();
   const block = document.getElementById('h3RefsBlock');
   if (!block) return;
   const info = _h3RefsInfo();
@@ -2482,7 +2484,7 @@ function _h3RefsUpdate() {
   const get = document.getElementById('h3RefsGet');
   if (get) get.style.display = (on && !info.available) ? '' : 'none';
   if (on && !info.available) _h3RefsGetRender(info);
-  if (!on) {
+  if (!on && !globalThis.h3Media?.active()) {
     for (const k of ['h3_reference2', 'h3_reference3']) {
       const el = document.getElementById(k);
       if (el && el.value && typeof pickerSetImage === 'function') { try { pickerSetImage(k, '', { snapAspect: false }); } catch (e) {} }
@@ -2575,10 +2577,11 @@ function _h3RefsOn() {
 }
 function _h3RefsEtaMin(cell) {
   if (!cell || !_h3RefsOn() || !cell.per_forward_sec) return 0;
-  const n = ['h3_reference', 'h3_reference2', 'h3_reference3']
+  const media = globalThis.h3Media?.snapshot();
+  const n = media ? h3Media.used().length : ['h3_reference', 'h3_reference2', 'h3_reference3']
     .filter(k => ((document.getElementById(k) || {}).value || '').trim()).length || 1;
   const fwd = Number(_h3RefsInfo().forwards || 6);
-  return (Number(cell.fixed_sec || 0) + fwd * Number(cell.per_forward_sec) + 25 + 15 * n) / 60;
+  return (Number(cell.fixed_sec || 0) + fwd * Number(cell.per_forward_sec) + 25 + 15 * n) * (media?.video ? 2 : 1) / 60;
 }
 function h3RefsChanged() {
   const sw = document.getElementById('h3_refs');
@@ -2586,7 +2589,8 @@ function h3RefsChanged() {
   // updateDerived redraws the form (it calls _h3RefsUpdate) and the time estimate with it.
   if (typeof updateDerived === 'function') updateDerived(); else _h3RefsUpdate();
 }
-function _h3RefsRestore(on, ref2, ref3) {
+function _h3RefsRestore(on, ref2, ref3, media) {
+  globalThis.h3Media?.restore(media);
   const sw = document.getElementById('h3_refs');
   if (!sw) return;
   const info = _h3RefsInfo();
@@ -3197,7 +3201,7 @@ function _pxFlexOn() { return typeof globalThis.h3FlexPickedAny === 'function' &
 function _pxFaceOk() { return !!((globalThis.H3 && globalThis.H3.reference) || {}).supported; }
 function _pxStartOk() { return !globalThis.H3 || globalThis.H3.first_frame !== false; }
 function _pxRefsShown() { return !!_h3RefsInfo().offered; }
-function _pxMax() { return Math.max(1, Number(_h3RefsInfo().max_pictures || 3)); }
+function _pxMax() { return Math.min(PX_KEYS.length, Math.max(1, Number(_h3RefsInfo().max_pictures || 3))); }
 function _pxHasStart() { return currentMode === 'i2v' && !!_pxVal('image'); }
 // Image mode renders from a first frame, and References renders Text only, so Image keeps one face.
 function _pxStartCtx() { return currentMode === 'i2v'; }
@@ -3287,6 +3291,7 @@ function _pxSame(a, b) { return !!a && !!b && a.join('\n') === b.join('\n'); }
 // Write the used pictures into today's fields (the switch first: _h3RefsUpdate clears pictures 2-3
 // whenever References is off).
 function _pxWrite() {
+  if (globalThis.h3Media?.active()) return;
   const used = _pxSlots();
   const want = _pxExpected();
   const sw = document.getElementById('h3_refs');
@@ -3706,6 +3711,7 @@ function picturesSync() {
     if (typeof voicesSyncRenderField === 'function') voicesSyncRenderField();
     return;
   }
+  if (globalThis.h3Media?.active()) return;
   _pxWireOnce();
   // A character picked elsewhere (on LTX, before switching to Hailuo H3) joins Who's in it once.
   const sel = (typeof _selectedCharacterId !== 'undefined') ? _selectedCharacterId : '';
@@ -10261,7 +10267,7 @@ async function loadParams(recipe) {
                        { snapAspect: false });
       } catch (e) {}
     }
-    if (typeof _h3RefsRestore === "function") _h3RefsRestore(p.h3_refs === true, p.h3_reference2, p.h3_reference3);
+    if (typeof _h3RefsRestore === "function") _h3RefsRestore(p.h3_refs === true, p.h3_reference2, p.h3_reference3, p.h3_media);
     if (typeof setH3Steps === 'function') {
       // A Best clip made on the full sampler, where Best would now run
       // lightx2v v1.3 (High, Text/Image): pin the count it ran, so Load
@@ -10337,12 +10343,28 @@ async function loadParams(recipe) {
 
   updateCustomizeSummary();
   updateDerived();
+  if (p.h3_media) {
+    if (voicePicker && p.h3_voice_choice) voicePicker.value = p.h3_voice_choice;
+    if (methodPicker && p.voice_method) methodPicker.value = p.voice_method;
+    if (typeof voicesSyncRenderField === 'function') voicesSyncRenderField();
+    for (const [id,key] of [['noMusic','no_music'], ['noVoice','no_voice']]) {
+      const control = document.getElementById(id);
+      if (control && p[key] != null) {
+        control.checked = [true, 'on', 'true', '1'].includes(p[key]);
+        control.dispatchEvent(new Event('change'));
+      }
+    }
+    if (typeof markNoVoiceTouched === 'function') markNoVoiceTouched();
+    globalThis.h3Media?.sync();
+    saveDraftNow();
+  }
   if (_queueEdit) return;     // a queued job is not a clip: no duplicate guard, no flash
   // VC-03's third half: if Generate is pressed with nothing changed from
   // what Load Params just restored, it would render the identical clip a
   // second time. Snapshot what got loaded so the submit handler can compare
   // against it — see _duplicateOfLoadedRecipe / genForm's submit listener.
   _loadedRecipeSnapshot = {
+    media: JSON.stringify(globalThis.h3Media?.snapshot()),
     path: activePath, name: (activePath || '').split('/').pop(),
     prompt: p.prompt || '', seed: String(seedToRestore != null ? seedToRestore : ''),
     width: String(p.width || ''), height: String(p.height || ''),
@@ -11212,6 +11234,7 @@ function _duplicateOfLoadedRecipe() {
   const loras = (typeof _activeLoras !== 'undefined' && Array.isArray(_activeLoras) ? _activeLoras : [])
     .map(l => (l && l.path) + '@' + (l && l.strength)).sort().join(',');
   const same = prompt === snap.prompt && seed === snap.seed
+    && JSON.stringify(globalThis.h3Media?.snapshot()) === snap.media
     && String((widthEl && widthEl.value) || '') === snap.width
     && String((heightEl && heightEl.value) || '') === snap.height
     && String((qualityEl && qualityEl.value) || '') === snap.quality
@@ -11290,6 +11313,17 @@ function _prepareAndValidateVideoForm(fd, opts) {
   const eng = String(fd.get('engine') || 'ltx');
   const modeNow = String(fd.get('mode') || (typeof currentMode !== 'undefined' ? currentMode : '') || 't2v');
 
+  const media = globalThis.h3Media?.snapshot();
+  if (media) {
+    const error = h3Media.check();
+    if (error) { sayWarn(error); return false; }
+    fd.set('h3_media', JSON.stringify(media));
+    if (!opts.batch) fd.set('prompt_plain', document.getElementById('prompt').value);
+    fd.set('dialogue_lang', _pxVal('h3DialogueLang'));
+    for (const k of PX_KEYS) fd.delete(k);
+    fd.delete('voice_character_id');
+  }
+
   if (!opts.skipAvoidWarn
       && (fd.get('negative_prompt') || '').toString().trim()
       && typeof avoidIsIgnored === 'function' && avoidIsIgnored()
@@ -11299,7 +11333,7 @@ function _prepareAndValidateVideoForm(fd, opts) {
   }
 
   if (eng === 'h3') {
-    fd.set('negative_prompt', '');
+    if (!media) fd.set('negative_prompt', '');
     fd.set('schedule_preset', '');
     fd.set('i2v_reference_mode', 'anchor');
   }
@@ -11376,7 +11410,7 @@ function _prepareAndValidateVideoForm(fd, opts) {
       return false;
     }
     const h3Len = String(fd.get('h3_length') || '5s');
-    if (h3Len && h3Len !== '5s') {
+    if (h3Len && !['3s','5s'].includes(h3Len)) {
       sayWarn(T('queue.h3_refs_length_conflict', 'References makes clips of up to 5 seconds for now — pick 5 s, or switch References off.'));
       return false;
     }
@@ -11433,7 +11467,11 @@ function _prepareAndValidateVideoForm(fd, opts) {
           sayWarn(T('queue.voice_ref_needs_refs', "Voice sample guidance needs H3 References in Text mode — add another picture, or switch How to 'After render · closest match'."));
           return false;
         }
-        const picCount = ['h3_reference', 'h3_reference2', 'h3_reference3']
+        if (media?.video) {
+          sayWarn('Choose Voice pass when using a video previs.');
+          return false;
+        }
+        const picCount = media ? h3Media.used().length : ['h3_reference', 'h3_reference2', 'h3_reference3']
           .filter(k => String(fd.get(k) || '').trim()).length;
         if (picCount > 2) {
           sayWarn(T('queue.voice_ref_max_two_pics', "A voice sample and pictures share 3 reference slots — remove one picture, or switch How to 'After render · closest match'."));
@@ -11736,6 +11774,16 @@ function _draftSnapshot() {
   const val = (id) => { const el = document.getElementById(id); return el ? el.value : undefined; };
   return {
     v: 1,
+    ...(globalThis.h3Media?.active() ? {
+      engine: 'h3', h3_media: h3Media.snapshot(), h3_refs: !!(h3Media.used().length || h3Media.snapshot().video),
+      ...Object.fromEntries(['h3_tier','h3_quality','h3_length','h3_orientation','h3_steps',
+        'h3_upscale','h3_lora_slot'].map(k => [k,val(k)])),
+      ...Object.fromEntries(['h3_turbo','h3_tristep','h3_flex','h3_flex_turbo',
+        'h3_clean_sound'].map(k => [k,val(k)==='1'])),
+      voice_id: val('renderVoice'), voice_method: val('renderVoiceMethod'), dialogue_lang: val('h3DialogueLang'),
+      no_music: document.getElementById('noMusic').checked, no_voice: document.getElementById('noVoice').checked,
+      prompt_plain: val('prompt'),
+    } : {}),
     mode: val('mode'),
     quality: val('quality'),
     prompt: val('prompt'),
@@ -11776,7 +11824,7 @@ function saveDraftNow() {
     // An empty prompt with nothing else interesting isn't worth a write —
     // avoids overwriting a real saved draft with the blank state the form
     // is in for the first second or two of every fresh boot.
-    if (!snap.prompt && !snap.negative_prompt && (!snap.loras || !snap.loras.length)) return;
+    if (!snap.h3_media && !snap.prompt && !snap.negative_prompt && (!snap.loras || !snap.loras.length)) return;
     localStorage.setItem(DRAFT_LS_KEY, JSON.stringify(snap));
   } catch (e) { /* private window / storage blocked — draft just doesn't persist */ }
 }
@@ -11797,6 +11845,10 @@ function restoreDraftOnBoot() {
     const raw = localStorage.getItem(DRAFT_LS_KEY);
     if (raw) snap = JSON.parse(raw);
   } catch (e) { snap = null; }
+  if (snap?.h3_media) {
+    loadParams({params:snap}).catch(() => phosToast('Could not restore the H3 draft.', {kind:'warn'}));
+    return;
+  }
   if (!snap || (!snap.prompt && !snap.negative_prompt)) return;
   try {
     const videoModes = ['t2v', 'i2v', 'i2v_clean_audio', 'extend', 'keyframe', 'character'];
@@ -11850,6 +11902,7 @@ function restoreDraftOnBoot() {
   } catch (e) { /* a half-applied restore is still better than a thrown boot */ }
 }
 function clearDraftForm() {
+  globalThis.h3Media?.restore(null);
   const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
   setVal('prompt', ''); setVal('negative_prompt', ''); setVal('seed', '-1');
   if (typeof syncAvoidRowFromValue === 'function') { try { syncAvoidRowFromValue(); } catch (e) {} }

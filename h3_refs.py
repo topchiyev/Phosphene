@@ -43,7 +43,7 @@ def _hf_urlopen(req, timeout=60):
     return hs.urlopen(req, timeout)
 
 NAME = "References"
-MAX_PICTURES = 3
+MAX_PICTURES = 9
 PACK_DIRNAME = "h3-ref2va-q8"
 ADAPTER_DIRNAME = "h3-ref2va"
 SOURCE_DIRNAME = "h3-ref2va-source"
@@ -246,14 +246,79 @@ def _first_sentence(text: str) -> str:
     return text
 
 
-def prompt(user_prompt: str, n: int) -> str:
+def parse_media(raw) -> dict | None:
+    """The editor keeps parked slots too. IDs belong to pictures, not positions."""
+    if raw is None or raw == "":
+        return None
+    data = json.loads(raw) if isinstance(raw, str) else raw
+    if not isinstance(data, dict) or data.get("v") != 1:
+        raise ValueError("Unknown H3 media recipe.")
+    slots, count = data.get("refs"), data.get("count")
+    if (not isinstance(slots, list) or type(count) is not int
+            or not 0 <= count <= len(slots) <= MAX_PICTURES):
+        raise ValueError("Choose 0–9 reference slots.")
+
+    def path(value):
+        if not isinstance(value, str) or "\x00" in value or len(value) > 4096:
+            raise ValueError("Invalid H3 media path.")
+        return value.strip()
+
+    refs, ids = [], set()
+    for slot in slots:
+        key = slot.get("id") if isinstance(slot, dict) else None
+        if type(key) is not int or not 1 <= key <= MAX_PICTURES or key in ids:
+            raise ValueError("Each reference needs its own ID from 1 to 9.")
+        ids.add(key)
+        refs.append({"id": key, "path": path(slot.get("path", ""))})
+    video = path(data.get("video", ""))
+    try:
+        begin, end = float(data.get("in", 0)), float(data.get("out", 0))
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Invalid previs trim points.") from None
+    if not (math.isfinite(begin) and math.isfinite(end) and begin >= 0):
+        raise ValueError("Invalid previs trim points.")
+    if video and not 1.999 <= end - begin <= 15.001:
+        raise ValueError("Select 2–15 seconds of previs.")
+    return {"v": 1, "refs": refs, "count": count, "start": path(data.get("start", "")),
+            "end": path(data.get("end", "")), "video": video, "in": begin, "out": end}
+
+
+def active_refs(media):
+    return [slot for slot in media["refs"][:media["count"]] if slot["path"]]
+
+
+def resolve_tags(text, media):
+    tags = [key for key in ("start", "end") if media[key]]
+    tags.extend(f"image{s['id']}" for s in active_refs(media))
+    mapping = {tag: f"<Picture {i}>" for i, tag in enumerate(tags, 1)}
+    if media["video"]:
+        mapping["video1"] = "<Video 1>"
+
+    def resolve(match):
+        key = match[1].lower()
+        if key not in mapping:
+            raise ValueError(f"{match[0]} has no active file. Restore the slot or edit the prompt.")
+        return mapping[key]
+
+    return re.sub(r"(?<![\w@])@(start|end|image\d+|video\d+)\b", resolve, text, flags=re.I | re.ASCII)
+
+
+def previs_args(media):
+    if media and media["video"]:
+        return ["--previs", media["video"], str(media["in"]), str(media["out"])]
+    return []
+
+
+def prompt(user_prompt: str, n: int, media=None) -> str:
     """The reference model's prompt layout (subject_definitions, summary, retention_analysis,
     detailed_description, overall_soundscape, non_diegetic_music) around what the user typed, one
     subject per picture. H3's usual sections carry over: the description becomes the detailed
     description, sound and music stay; a description may name the pictures (<Picture 2>). A prompt
     already in the reference layout (it has subject_definitions) is the user's own and stays."""
     text = (user_prompt or "").strip()
-    if re.search(r"(?mi)^\s*subject_definitions\s*:", text) or n < 1:
+    anchors = sum(bool(media[k]) for k in ("start", "end")) if media else 0
+    video = bool(media and media["video"])
+    if re.search(r"(?mi)^\s*subject_definitions\s*:", text) or (n < 1 and not video):
         return text
     f = _fields(text)
     detail = f.get("integrated_multimodal_description")
@@ -262,11 +327,14 @@ def prompt(user_prompt: str, n: int) -> str:
         head = re.search(r"(?m)^\s*(" + "|".join(CORE_FIELDS) + r")\s*:", text)
         detail = text[:head.start()].strip() if head else text
     subjects = "\n".join(
-        f"<Subject {i}> is the subject of <Picture {i}> (a person, a thing or a place), "
+        f"<Subject {i}> is the subject of <Picture {i + anchors}> (a person, a thing or a place), "
         f"preserving exactly how it looks there." for i in range(1, n + 1))
     keep = "\n".join(
-        f"<Subject {i}> (appears throughout): fully_preserved - keep the same look as in <Picture {i}>."
+        f"<Subject {i}> (appears throughout): fully_preserved - keep the same look as in <Picture {i + anchors}>."
         for i in range(1, n + 1))
+    if video:
+        subjects += "\n<Video 1> guides the camera, action and timing."
+        keep += "\n<Video 1>: follow its motion. Use the pictures and description for appearance."
     plain = re.sub(r"\[Shot \d+[^\]]*\]\s*", "", detail).strip()
     first = _first_sentence(plain) if plain else "A shot with the subjects."
     out = (f"subject_definitions:\n{subjects}\n\nsummary:\n[reference generation] {first}\n\n"
