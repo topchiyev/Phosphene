@@ -26,7 +26,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-MLX="$ROOT/ltx-2-mlx"
+MLX="${LTX_MLX_PATH:-$ROOT/ltx-2-mlx}"
 
 # THE VENV IS `env/`, NOT `.venv/`. start.js has always launched the panel with
 # `venv: "ltx-2-mlx/env"` and points LTX_HELPER_PYTHON at

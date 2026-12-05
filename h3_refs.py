@@ -1,22 +1,11 @@
-"""References: MiniMax H3's own reference-to-video model on Apple Silicon (Pro).
+"""Build and run MiniMax H3 Ref2VA with the public Pika H3 Flex LoRA on Apple Silicon.
 
-MiniMax publishes H3 as two video models with the same shape: the one Phosphene has run since
-4.x (text or a first frame -> video and sound) and a reference model, where each picture is a
-person, a thing or a place to put in a NEW shot rather than the first frame. The engine already
-packs pictures the way the reference model expects (`--reference`, its own canvas, one slot on
-the clock, `<Picture n>` in the prompt: "Face to keep" uses it on the first model). This module
-adds the other model: where it lives, how it is fetched and built on this Mac, how a picture is
-sized, how the prompt names the pictures and the runner argv.
-
-Which published files, at which revision and checksum, the adapter's strength and the sampler
-come from the Pro add-on by name (`extra("h3_references")`); Free has no add-on, and nothing
-here runs. Nothing is hosted by Phosphene: the model and the adapter are fetched from their
-publishers at a pinned revision, checked, and re-laid out on this Mac.
-
-Measured (R&D, 17 Nov 2026, M4 Max 64 GB): see research/lab/h3-refs.md in the project notes.
-"""
+The pruned Ref2VA checkpoint is quantized locally. Pika's separately licensed adapter uses
+the same MLX layout and sampler as the FL2VA port, with its own Ref2VA weights.
+"""""
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import math
@@ -24,12 +13,13 @@ import os
 import re
 import shutil
 import signal
-import struct
 import subprocess
 import threading
 import time
 import urllib.request
 from pathlib import Path
+
+from scripts import fetch_h3_flex
 
 
 def _hf_urlopen(req, timeout=60):
@@ -59,24 +49,51 @@ ADAPTER_DIRNAME = "h3-ref2va"
 SOURCE_DIRNAME = "h3-ref2va-source"
 # 41.4 GB source + ~21 GB pack while the build runs, then the source goes.
 DISK_NEED_GB = 66.0
-# The adapter alone (the model already built): the download plus its re-laid copy, with room.
-ADAPTER_ONLY_NEED_GB = 2.8
-# Memory floor until a smaller Mac is measured: the reference pack is the 8-bit model (about 20 GB of
-# weights) and a 5 s Standard clip peaked at 27 GB on a 64 GB Mac (17 Nov 2026). The add-on may name
-# its own floor (`min_ram_gb`) once a 16/24 GB proof exists; the Studio never goes below what it names.
+# Source and converted adapter coexist during conversion.
+ADAPTER_ONLY_NEED_GB = 5.3
 MIN_RAM_GB = 32.0
-# What the add-on is expected to name, for the explanation shown BEFORE the download starts.
-DOWNLOAD_GB_DEFAULT = 42.8
-KEEP_GB_DEFAULT = 22.5
+DOWNLOAD_GB_DEFAULT = 44.2
+KEEP_GB_DEFAULT = 23.7
 SPEC_KEYS = ("source", "adapter", "adapter_file", "scale", "argv", "steps")
 MODES = ("t2v",)
 
-_BF16 = 2
+PUBLIC_SPEC = {
+    "source": {
+        "repo": "DeepBeepMeep/MiniMax-H3",
+        "revision": "723c8f701466a72d676b76bc4215b6c2b5ba01e5",
+        "file": "MiniMax-H3-Ref2VA-pruned_bf16.safetensors",
+        "bytes": 41399442656,
+        "sha256": "608055a84a9a4deab203bcd3646c8b7e0a9bcd4c2daf876fefedd2ba69e0758a",
+    },
+    "adapter": {
+        "repo": fetch_h3_flex.SOURCE_REPO,
+        "revision": fetch_h3_flex.SOURCE_REVISION,
+        "file": "ref2va/adapter.safetensors",
+        "bytes": 2767274120,
+        "sha256": "eef684ba1258f0cdbbbda6128188ad2688417f2eb17ff875375e74a32b6d61b5",
+    },
+    "adapter_file": "pika_h3_flex_ref2va_phosphene.safetensors",
+    "scale": 1.0,
+    "argv": ["--pika-flex"],
+    "steps": 7,  # Seven sigma knots, six model evaluations.
+    "qkv_permute": False,  # The converter writes QKV in the runner's per-head order.
+    "credit": "Pika H3 Flex (Mellis, Inc.) · Powered by MiniMax H3",
+    "license": "MiniMax H3 Community License Agreement",
+    "gb": KEEP_GB_DEFAULT,
+    "download_gb": DOWNLOAD_GB_DEFAULT,
+}
+ADAPTER_DOWNLOAD = "pika_ref2va_adapter.safetensors.download"
+ADAPTER_SIDE_FILES = {
+    "ref2va/manifest.json": (1040, "758497d3b316ea1a956a5b460d6c02ef380ecb5bf95f16f29e932d438c3ccff8"),
+    "LICENSE": (17604, fetch_h3_flex.SIDE_FILES["LICENSE"]),
+    "NOTICE": (397, fetch_h3_flex.SIDE_FILES["NOTICE"]),
+}
+
 _lock = threading.Lock()
 _state: dict = {"status": "idle", "step": "", "mb": 0, "total_mb": 0, "error": None}
 
 
-# ---- what the add-on names ---------------------------------------------------------------------
+# ---- the pinned public assets ---------------------------------------------------------------------
 
 def spec_ok(spec) -> bool:
     if not isinstance(spec, dict) or not all(spec.get(k) for k in SPEC_KEYS):
@@ -106,8 +123,7 @@ def plan(models_root, spec, free_gb=None, ram_gb=None) -> dict:
     free disk it needs while it builds (less when part of it is already here), and whether the
     Mac's memory and disk are enough. Shown in the Studio next to the button."""
     spec = spec if isinstance(spec, dict) else {}
-    download_gb = float(spec.get("download_gb") or (int((spec.get("source") or {}).get("bytes") or 0) / 1e9)
-                        or DOWNLOAD_GB_DEFAULT)
+    download_gb = float(spec.get("download_gb") or DOWNLOAD_GB_DEFAULT)
     keep_gb = float(spec.get("gb") or KEEP_GB_DEFAULT)
     have_gb = 0.0
     built = False
@@ -117,17 +133,18 @@ def plan(models_root, spec, free_gb=None, ram_gb=None) -> dict:
         built = pack_complete(root / PACK_DIRNAME)
         adapter_have = adapter_ok(root / ADAPTER_DIRNAME / str(spec["adapter_file"]), spec)
         try:
-            part = root / SOURCE_DIRNAME / str(spec["source"]["file"])
+            part = (root / ADAPTER_DIRNAME / ADAPTER_DOWNLOAD if built
+                    else root / SOURCE_DIRNAME / spec["source"]["file"])
             have_gb = part.stat().st_size / 1e9 if part.is_file() else 0.0
         except OSError:
             have_gb = 0.0
-    # Only the adapter missing (the model is built): its download, the re-laid copy beside it while
-    # it converts, and some room (review 19 Nov: this said 1 GB).
-    need_gb = ((1.0 if adapter_have else ADAPTER_ONLY_NEED_GB) if built
-               else max(1.0, DISK_NEED_GB - have_gb))
+    if built:
+        download_gb = 0.0 if adapter_have else spec["adapter"]["bytes"] / 1e9
+    need_gb = (0.0 if adapter_have and built
+               else max(1.0, (ADAPTER_ONLY_NEED_GB if built else DISK_NEED_GB) - have_gb))
     floor = min_ram_gb(spec)
     return {
-        "download_gb": round(download_gb, 1), "keep_gb": round(keep_gb, 1),
+        "pack_ready": built, "download_gb": round(download_gb, 1), "keep_gb": round(keep_gb, 1),
         "disk_need_gb": round(need_gb), "have_gb": round(have_gb, 1),
         "free_gb": None if free_gb is None else round(float(free_gb)),
         "disk_ok": free_gb is None or float(free_gb) >= need_gb,
@@ -164,7 +181,7 @@ def paths(models_root, spec) -> dict:
     root = Path(models_root) if models_root else None
     if root is None or not spec_ok(spec):
         return {"pack": None, "adapter": None, "files_ok": False,
-                "missing": ["the Hailuo H3 pack" if root is None else f"{NAME} is part of Phosphene Pro"]}
+                "missing": ["the Hailuo H3 pack" if root is None else "the Ref2VA configuration"]}
     pack = root / PACK_DIRNAME
     adapter = root / ADAPTER_DIRNAME / str(spec["adapter_file"])
     missing = []
@@ -261,7 +278,7 @@ def prompt(user_prompt: str, n: int) -> str:
 
 
 def argv(resolved: dict, spec: dict, pictures) -> list[str]:
-    """The runner fragment: the add-on's sampler, the adapter at its strength, each picture."""
+    """The Pika sampler, its separate adapter, and the reference images."""
     out = [str(a) for a in spec["argv"]]
     out += ["--lora", f"{resolved['adapter']}:{float(spec['scale']):g}"]
     if spec.get("qkv_permute", True):
@@ -328,83 +345,44 @@ def _download(part: dict, dest: Path, stop: threading.Event | None = None) -> No
                            "Get References again downloads it fresh.")
 
 
-def _prefixes():
-    return ([(f"transformer_blocks.{i}", f"blocks.{i}") for i in range(50)]
-            + [(f"token_refiner.refiner_blocks.{i}", f"token_refiner.blocks.{i}") for i in range(2)])
-
-
-def convert_adapter(src: Path, dst: Path) -> int:
-    """Re-lay a diffusers-PEFT H3 adapter (split q/k/v, [value; gate] SwiGLU rows) into the runner's
-    layout: one block-diagonal q/k/v adapter with contiguous rows (the runner re-orders them with
-    --lora-qkv-permute), fc1 halves as [gate; value]. Byte moves only; alpha/rank is NOT folded
-    (the strength the add-on names applies it). Streams one tensor at a time. Returns the count."""
-    with open(src, "rb") as fh:
-        (n,) = struct.unpack("<Q", fh.read(8))
-        header = json.loads(fh.read(n))
-        header.pop("__metadata__", None)
-        base = 8 + n
-
-        def read(key):
-            t = header[key]
-            if t["dtype"] != "BF16" or len(t["shape"]) != 2:
-                raise ValueError(f"{key}: expected a 2-D BF16 matrix")
-            a, b = t["data_offsets"]
-            fh.seek(base + a)
-            return fh.read(b - a)
-
-        A, B = ".lora_A.default.weight", ".lora_B.default.weight"
-        plan: list = []
-        used = set()
-        for s, d in _prefixes():
-            qkv = [f"{s}.attn.{p}" for p in ("to_q", "to_k", "to_v")]
-            ra, ia = header[qkv[0] + A]["shape"]
-            ob = header[qkv[0] + B]["shape"][0]
-            for p in qkv:
-                used.update((p + A, p + B))
-            plan.append((f"{d}.attn.qkv_proj.lora_A.weight", [3 * ra, ia],
-                         lambda qkv=qkv: b"".join(read(p + A) for p in qkv)))
-
-            def qkv_b(qkv=qkv, r=ra):
-                zero = bytes(r * _BF16)
-                rows = []
-                for i, p in enumerate(qkv):
-                    data = read(p + B)
-                    w = r * _BF16
-                    rows.extend(zero * i + data[j:j + w] + zero * (2 - i) for j in range(0, len(data), w))
-                return b"".join(rows)
-            plan.append((f"{d}.attn.qkv_proj.lora_B.weight", [3 * ob, 3 * ra], qkv_b))
-            for sp, dp in (("attn.to_out.0", "attn.out_proj"), ("ff.net.0.proj", "mlp.fc1"),
-                           ("ff.net.2", "mlp.fc2")):
-                p = f"{s}.{sp}"
-                used.update((p + A, p + B))
-                plan.append((f"{d}.{dp}.lora_A.weight", header[p + A]["shape"], lambda p=p: read(p + A)))
-
-                def b_bytes(p=p, swap=(dp == "mlp.fc1")):
-                    b = read(p + B)
-                    return b[len(b) // 2:] + b[:len(b) // 2] if swap else b
-                plan.append((f"{d}.{dp}.lora_B.weight", header[p + B]["shape"], b_bytes))
-        unused = sorted(set(header) - used)
-        if unused:
-            raise ValueError(f"adapter has {len(unused)} tensors this layout does not use, e.g. {unused[:2]}")
-        out_header: dict = {"__metadata__": {"converted_from": src.name, "qkv_layout": "contiguous",
-                                             "fc1_layout": "[gate;value]", "peft_scale_folded_into_B": "0"}}
-        off = 0
-        for key, shape, _ in plan:
-            nbytes = shape[0] * shape[1] * _BF16
-            out_header[key] = {"data_offsets": [off, off + nbytes], "dtype": "BF16", "shape": list(shape)}
-            off += nbytes
-        blob = json.dumps(out_header, separators=(",", ":"), sort_keys=True).encode()
-        tmp = dst.with_name(dst.stem + ".partial" + dst.suffix)
-        with open(tmp, "wb") as out:
-            out.write(struct.pack("<Q", len(blob)))
-            out.write(blob)
-            for key, shape, make in plan:
-                data = make()
-                if len(data) != shape[0] * shape[1] * _BF16:
-                    raise ValueError(f"{key}: {len(data)} bytes for {shape}")
-                out.write(data)
-        os.replace(tmp, dst)
-        return len(plan)
+def _build_pika_adapter(adapter: Path, spec: dict, stop=None) -> None:
+    adapter.parent.mkdir(parents=True, exist_ok=True)
+    receipt = adapter.with_suffix(adapter.suffix + ".ok")
+    release = spec["adapter"]
+    raw = adapter.parent / ADAPTER_DOWNLOAD
+    with (adapter.parent / ".pika_ref2va.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if adapter_ok(adapter, spec):
+            return
+        for remote, (size, digest) in ADAPTER_SIDE_FILES.items():
+            _download({**release, "file": remote, "bytes": size, "sha256": digest},
+                      adapter.parent / ("pika_" + remote.replace("/", "_")), stop)
+        _set(step="adapter_download")
+        _download(release, raw, stop)
+        _set(step="adapter_build")
+        metadata = {
+            **fetch_h3_flex.METADATA,
+            "converted_from": f"{release['repo']}@{release['revision']}:{release['file']}",
+            "source_sha256": release["sha256"],
+            "modification_notice": (
+                "Pika H3 Flex Ref2VA weights converted to BF16 and fused per-head QKV for MLX. "
+                "Original: Copyright (c) 2026 Mellis, Inc. Model Derivative of MiniMax H3 "
+                "under the MiniMax H3 Community License Agreement."
+            ),
+        }
+        partial = adapter.with_suffix(adapter.suffix + ".partial")
+        pending_receipt = receipt.with_suffix(".ok.partial")
+        try:
+            with partial.open("wb") as out:
+                fetch_h3_flex.convert(raw, out.write, metadata=metadata)
+            pending_receipt.write_text(json.dumps({"source_sha256": release["sha256"],
+                                                   "bytes": partial.stat().st_size}), "utf-8")
+            partial.replace(adapter)
+            pending_receipt.replace(receipt)
+        finally:
+            partial.unlink(missing_ok=True)
+            pending_receipt.unlink(missing_ok=True)
+        raw.unlink(missing_ok=True)
 
 
 # ---- the build child: its own process group, stopped with the Studio ---------------------------
@@ -550,24 +528,15 @@ def build(models_root: Path, spec: dict, h3_root: Path, python: Path, push=print
         except OSError:
             pass
     if not adapter_ok(adapter, spec):
-        adapter.parent.mkdir(parents=True, exist_ok=True)
-        raw = adapter.parent / str(spec["adapter"]["file"])
-        _set(step="adapter")
-        _download(spec["adapter"], raw, stop)
-        convert_adapter(raw, adapter)
-        adapter.with_suffix(adapter.suffix + ".ok").write_text(json.dumps(
-            {"source_sha256": spec["adapter"]["sha256"], "bytes": adapter.stat().st_size}), "utf-8")
-        try:
-            raw.unlink()
-        except OSError:
-            pass
+        push("[h3-refs] getting the public Pika H3 Flex Ref2VA adapter")
+        _build_pika_adapter(adapter, spec, stop)
     push(f"[h3-refs] {NAME} is ready")
 
 
 def start(models_root, spec, h3_root, python, push=print, free_gb=None, ram_gb=None, gate=None) -> dict:
     """Start the one background build; {ok, started|already_installed|error}."""
     if not spec_ok(spec):
-        return {"ok": False, "pro_required": True, "error": f"{NAME} is part of Phosphene Pro."}
+        return {"ok": False, "error": "The Ref2VA configuration is unavailable."}
     if models_root is None or python is None:
         return {"ok": False, "error": "Install Hailuo H3 first."}
     if paths(models_root, spec)["files_ok"]:

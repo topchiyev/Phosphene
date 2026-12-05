@@ -182,18 +182,17 @@
    "note": "Needed by EVERY song, not only the bf16 precision setting: the pinned engine (yue2-mlx 9253ed1, lyra/pipeline.py _load_model(for_nar=True)) loads the BF16 AR for the acoustic stage's conditioning prefill, and verify_conversion requires the file at start-up. Not deferrable without an engine change that changes output."
   },
   "h3_refs_source": {
-   "label": "References model source (Pro, Hailuo H3)",
+   "label": "References model source (Hailuo H3)",
    "download_bytes": 41399442656,
    "disk_bytes": 41399442656,
    "exact": true,
    "files": [
     "h3-ref2va-source/MiniMax-H3-Ref2VA-pruned_bf16.safetensors"
    ],
-   "pro": true,
-   "note": "Pro add-on, fetched only when a Pro member presses Get References (MiniMax's reference model, pinned revision). Built into h3_refs_q8, then removed."
+   "note": "Pinned Ref2VA checkpoint. Built into h3_refs_q8 during setup, then removed."
   },
   "h3_refs_q8": {
-   "label": "References compact model (Pro, Hailuo H3)",
+   "label": "References compact model (Hailuo H3)",
    "download_bytes": 0,
    "disk_bytes": 21704046956,
    "exact": false,
@@ -201,19 +200,22 @@
    "files": [
     "h3-ref2va-q8/"
    ],
-   "pro": true,
-   "note": "Built on the Mac by the Free quantizer; same shape as h3_video_q8 (measured 20.2 GiB on 17 Nov 2026)."
+   "note": "Ref2VA DiT built on the Mac by the Q8 quantizer."
   },
   "h3_refs_adapter": {
-   "label": "References speed adapter (Pro, Hailuo H3)",
-   "download_bytes": 1383677808,
-   "disk_bytes": 1383677808,
-   "exact": true,
+   "label": "Pika H3 Flex Ref2VA adapter",
+   "download_bytes": 2767293161,
+   "disk_bytes": 1956166000,
+   "exact": false,
    "files": [
-    "h3-ref2va/h3_refs_speed_r128.safetensors"
+    "h3-ref2va/pika_h3_flex_ref2va_phosphene.safetensors",
+    "h3-ref2va/pika_h3_flex_ref2va_phosphene.safetensors.ok",
+    "h3-ref2va/pika_ref2va_manifest.json",
+    "h3-ref2va/pika_LICENSE",
+    "h3-ref2va/pika_NOTICE",
+    "h3-ref2va/pika_ref2va_adapter.safetensors.download"
    ],
-   "pro": true,
-   "note": "Re-laid out on the Mac at the same size."
+   "note": "Public Pika Ref2VA weights converted locally for MLX under the MiniMax H3 Community License."
   }
  },
  "installs": {
@@ -377,8 +379,7 @@
    }
   },
   "h3_references": {
-   "label": "Hailuo H3 References (Pro add-on, needs H3 video)",
-   "pro": true,
+   "label": "Hailuo H3 References (needs H3 video)",
    "after": {
     "needs": [
      "h3_refs_q8",

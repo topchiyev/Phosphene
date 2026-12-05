@@ -180,7 +180,7 @@ function h3FinishFieldsFromSidecar(p, tierKey) {
     h3_clean_sound: (p.h3_clean_sound === true || p.h3_clean_sound === false) ? p.h3_clean_sound : null,
     // Face to keep carries over (same person in the finish).
     h3_reference: (typeof p.h3_reference === 'string') ? p.h3_reference : '',
-    // References (Pro) carry over too: the same pictures on the same model.
+    // References carry over too: the same pictures on the same model.
     h3_refs: p.h3_refs === true,
     h3_reference2: (typeof p.h3_reference2 === 'string') ? p.h3_reference2 : '',
     h3_reference3: (typeof p.h3_reference3 === 'string') ? p.h3_reference3 : '',
@@ -1017,7 +1017,7 @@ function updateH3Availability(s) {
   const _draftDl = !!((next.drafts || {}).installing || (H3.drafts || {}).installing);
   H3 = next;
   window._ENGINE_PROBES.h3 = next;
-  // References follows every tick: the download's progress, its end, a Pro licence turning on.
+  // References follows every tick of local setup.
   if (typeof _h3RefsUpdate === 'function') { try { _h3RefsUpdate(); } catch (e) {} }
   // The download card follows every status tick while it is open (5.0.9).
   if (document.getElementById('h3AppInstallBox')) {
@@ -2419,20 +2419,17 @@ function snapA2VSizeToImage(path) {
 // `a2v_image` was added 2026-05-20 to replace the old bespoke
 // studio-ref-slot in the Audio-to-Video tab with the same drop +
 // preview + clear + recent-uploads-strip surface every other mode uses.
-// ---- References (Pro ledger row h3-references): MiniMax H3's reference model, three pictures ----
-// /status h3.references says, for this Mac: `locked` (Free: the same switch greyed, one line, the Pro
-// door only when clicked), `offered` (Pro with the recipe: the switch is live), `available` (files
-// built), `installing` with step/mb/total_mb, `error`, and `plan` (download, what stays, the free disk
-// the build needs, memory floor). Shown only on H3 Text. On, the Face to keep photo is Picture 1 and
-// two more slots open; before the first use the Get panel explains the download. The server
-// re-checks everything (make_job keeps the fields only for H3 Text; the worker re-checks Pro, memory
-// and files). Called from updateDerived() and on every /status tick.
+// ---- References: MiniMax Ref2VA with Pika H3 Flex -----------------------------
 function _h3RefsInfo() { return (globalThis.H3 && globalThis.H3.references) || {}; }
 let _h3RefsRate = null;   // {t, mb, mbps}: the download speed, measured from the status ticks
 function _h3RefsGb(x) { return (Math.round(Number(x || 0) * 10) / 10).toLocaleString(); }
 function _h3RefsPlanText(pl) {
-  return T('queue.h3_refs_plan', 'Before the first clip, References gets its own model: a one-time download of MiniMax’s reference model (about {dl} GB), then a build on this Mac that keeps about {keep} GB. While it builds it needs about {need} GB free. About 1 hour on a 100 Mbit connection (less on a faster one), plus about 10 minutes to build. You can keep working meanwhile, and a stopped download carries on where it stopped.',
-    { dl: Math.round(pl.download_gb || 42.8), keep: _h3RefsGb(pl.keep_gb || 22.5), need: Math.round(pl.disk_need_gb || 66) });
+  if (pl.pack_ready) {
+    return T('queue.h3_refs_pika_plan', 'The Ref2VA model is ready. Download the Pika H3 Flex adapter ({dl} GB). Setup needs {need} GB free.',
+      { dl: _h3RefsGb(pl.download_gb), need: _h3RefsGb(pl.disk_need_gb) });
+  }
+  return T('queue.h3_refs_full_plan', 'Download the MiniMax Ref2VA model and Pika H3 Flex adapter ({dl} GB). Local setup needs {need} GB free and keeps {keep} GB.',
+    { dl: _h3RefsGb(pl.download_gb), need: _h3RefsGb(pl.disk_need_gb), keep: _h3RefsGb(pl.keep_gb) });
 }
 function _h3RefsStepText(info) {
   const step = info.step || '';
@@ -2440,7 +2437,8 @@ function _h3RefsStepText(info) {
   if (step === 'wait_build') return T('queue.h3_refs_step_wait_build', 'Waiting for an earlier setup on this Mac to finish');
   if (step === 'build') return T('queue.h3_refs_step_build', 'Building it on this Mac (about 10 minutes)');
   if (step === 'check') return T('queue.h3_refs_step_check', 'Checking the download');
-  if (step === 'adapter') return T('queue.h3_refs_step_adapter', 'Getting the last small file');
+  if (step === 'adapter_download') return T('queue.h3_refs_pika_download', 'Downloading Pika H3 Flex');
+  if (step === 'adapter_build') return T('queue.h3_refs_pika_build', 'Converting the Pika adapter for MLX');
   if (step === 'download') return T('queue.h3_refs_step_download', 'Downloading');
   return T('queue.h3_refs_step_start', 'Starting');
 }
@@ -2448,21 +2446,11 @@ function _h3RefsUpdate() {
   const block = document.getElementById('h3RefsBlock');
   if (!block) return;
   const info = _h3RefsInfo();
-  const locked = !!info.locked;
-  const show = document.body.dataset.engine === 'h3' && ['t2v', 'character'].includes(currentMode) && (!!info.offered || locked);
+  const show = document.body.dataset.engine === 'h3' && ['t2v', 'character'].includes(currentMode) && !!info.offered;
   block.style.display = show ? '' : 'none';
-  block.classList.toggle('is-locked', locked);
   const sw = document.getElementById('h3_refs');
-  if (sw && (!show || locked)) sw.checked = false;
-  const on = show && !locked && !!(sw && sw.checked);
-  const free = document.getElementById('h3RefsFreeLine');
-  if (free) {
-    free.hidden = !(show && locked);
-    if (show && locked && typeof proSpotText === 'function') {
-      const txt = proSpotText('h3-references', false);
-      if (free.dataset.txt !== txt) { free.dataset.txt = txt; free.innerHTML = proNoteHtml(txt); }
-    }
-  }
+  if (sw && !show) sw.checked = false;
+  const on = show && !!(sw && sw.checked);
   const hint = document.getElementById('h3RefsHint');
   if (hint) {
     hint.style.display = (on && info.available) ? '' : 'none';
@@ -2545,11 +2533,12 @@ function _h3RefsGetRender(info) {
     const fill = document.getElementById('h3RefsBarFill');
     const text = document.getElementById('h3RefsProgressText');
     const mb = Number(info.mb || 0), total = Number(info.total_mb || 0);
-    const pct = (info.step === 'download' && total) ? Math.min(100, Math.round(100 * mb / total)) : null;
+    const downloading = info.step === 'download' || info.step === 'adapter_download';
+    const pct = (downloading && total) ? Math.min(100, Math.round(100 * mb / total)) : null;
     if (fill) { fill.style.width = (pct == null ? 100 : pct) + '%'; fill.classList.toggle('is-busy', pct == null); }
     // Speed from the last ticks, for a rough time left (only while bytes are arriving).
     const now = Date.now();
-    if (info.step === 'download' && total) {
+    if (downloading && total) {
       if (_h3RefsRate && mb > _h3RefsRate.mb && now > _h3RefsRate.t) {
         const inst = (mb - _h3RefsRate.mb) / ((now - _h3RefsRate.t) / 1000);
         _h3RefsRate = { t: now, mb, mbps: _h3RefsRate.mbps ? 0.8 * _h3RefsRate.mbps + 0.2 * inst : inst };
@@ -2577,29 +2566,23 @@ function _h3RefsGetRender(info) {
   }
 }
 // Minutes for one References clip on this shape, or 0 when References is not what renders. The
-// reference model takes `forwards` passes (4) plus the shape's fixed cost, and each picture adds a
-// little to every pass; the constants are the 17 Nov fit (343 / 361 / 384-396 s on Standard 5 s).
+// The Pika schedule uses six forwards. Each reference picture adds conditioning work.
 function _h3RefsOn() {
   const info = _h3RefsInfo();
   const sw = document.getElementById('h3_refs');
-  return !!(sw && sw.checked && info.offered && !info.locked && info.available
+  return !!(sw && sw.checked && info.offered && info.available
     && document.body.dataset.engine === 'h3' && ['t2v', 'character'].includes(currentMode));
 }
 function _h3RefsEtaMin(cell) {
   if (!cell || !_h3RefsOn() || !cell.per_forward_sec) return 0;
   const n = ['h3_reference', 'h3_reference2', 'h3_reference3']
     .filter(k => ((document.getElementById(k) || {}).value || '').trim()).length || 1;
-  const fwd = Number(_h3RefsInfo().forwards || 4);
+  const fwd = Number(_h3RefsInfo().forwards || 6);
   return (Number(cell.fixed_sec || 0) + fwd * Number(cell.per_forward_sec) + 25 + 15 * n) / 60;
 }
 function h3RefsChanged() {
   const sw = document.getElementById('h3_refs');
   if (!sw) return;
-  if (_h3RefsInfo().locked) {        // Free: the switch is the door to what Pro adds, nothing else
-    sw.checked = false;
-    if (typeof openProModal === 'function') openProModal(document.getElementById('h3RefsSwitch'), 'feature_gate', null, 'chip.h3-references');
-    return;
-  }
   // updateDerived redraws the form (it calls _h3RefsUpdate) and the time estimate with it.
   if (typeof updateDerived === 'function') updateDerived(); else _h3RefsUpdate();
 }
@@ -2607,7 +2590,8 @@ function _h3RefsRestore(on, ref2, ref3) {
   const sw = document.getElementById('h3_refs');
   if (!sw) return;
   const info = _h3RefsInfo();
-  sw.checked = !!on && !!info.offered && !info.locked;
+  sw.checked = !!on && !!info.offered;
+  PX.forceRefs = sw.checked && !ref2 && !ref3;
   if (typeof pickerSetImage === 'function') {
     try { pickerSetImage('h3_reference2', sw.checked ? (ref2 || '') : '', { snapAspect: false }); } catch (e) {}
     try { pickerSetImage('h3_reference3', sw.checked ? (ref3 || '') : '', { snapAspect: false }); } catch (e) {}
@@ -2622,7 +2606,6 @@ async function h3RefsGet() {
     // A 451 (the H3 licence not accepted yet) is answered by the licence gate around fetch.
     const r = await fetch('/h3/references/install', { method: 'POST' });
     const j = await r.json().catch(() => ({}));
-    if (r.status === 402) { if (typeof openProModal === 'function') openProModal(document.getElementById('h3RefsSwitch'), 'feature_gate', null, 'refusal.h3-references'); return; }
     if (r.status === 451) return;
     if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
     toast(j.already_installed ? T('queue.h3_refs_ready', 'References is ready.')
@@ -2665,7 +2648,7 @@ function h3RefsSubmitBlock(fd) {
   const wants = !!(sw && sw.checked) || !!(fd && fd.get('h3_refs'));
   if (!wants) return false;
   const info = _h3RefsInfo();
-  if (!info.offered || info.locked || info.available) return false;
+  if (!info.offered || info.available) return false;
   const pl = info.plan || {};
   const warn = (m) => {
     if (typeof phosToast === 'function') phosToast(m, { kind: 'warn', duration: 6000 });
@@ -3181,7 +3164,7 @@ async function deleteUpload(path) {
 //   Who + Where  -> #h3_reference, #h3_reference2, #h3_reference3, packed in order (people first,
 //                   the place last, so the prompt's Picture 1/2/3 always line up), and #h3_refs is
 //                   ticked exactly when more than one picture, or a place, is given: one face is
-//                   today's Face to keep, more is today's References (Pro, Text only).
+//                   today's Face to keep, more goes to Ref2VA (Text only).
 //   a character's voice -> #voice_character_id (resolve_render_voice) when one character is in it;
 //                   with two or more, each line names its speaker ("Aria: <d>Hi.</d>"), as before.
 // #characterIdInput is disabled while this area is in use, because a posted character_id makes
@@ -3200,6 +3183,7 @@ const PX = {
   rewriteQueued: false,
   framing: false,
   expanded: false,
+  forceRefs: false,
 };
 const PX_KEYS = ['h3_reference', 'h3_reference2', 'h3_reference3'];
 
@@ -3212,8 +3196,7 @@ function _pxVal(id) { return ((document.getElementById(id) || {}).value || '').t
 function _pxFlexOn() { return typeof globalThis.h3FlexPickedAny === 'function' && globalThis.h3FlexPickedAny(); }
 function _pxFaceOk() { return !!((globalThis.H3 && globalThis.H3.reference) || {}).supported; }
 function _pxStartOk() { return !globalThis.H3 || globalThis.H3.first_frame !== false; }
-function _pxRefsShown() { const i = _h3RefsInfo(); return !!(i.offered || i.locked); }
-function _pxLocked() { return !!_h3RefsInfo().locked; }
+function _pxRefsShown() { return !!_h3RefsInfo().offered; }
 function _pxMax() { return Math.max(1, Number(_h3RefsInfo().max_pictures || 3)); }
 function _pxHasStart() { return currentMode === 'i2v' && !!_pxVal('image'); }
 // Image mode renders from a first frame, and References renders Text only, so Image keeps one face.
@@ -3222,7 +3205,7 @@ function _pxStartCtx() { return currentMode === 'i2v'; }
 // one face with a start picture (References renders Text only) or on Free; up to three with References.
 function _pxCap() {
   if (!_pxFaceOk() || _pxFlexOn()) return 0;
-  if (_pxStartCtx() || !_pxRefsShown() || _pxLocked()) return 1;
+  if (_pxStartCtx() || !_pxRefsShown()) return 1;
   // A voice sample sent with References takes one of the three (make_job refuses three pictures + it).
   return Math.max(1, _pxMax() - _pxVoiceReserve());
 }
@@ -3237,6 +3220,10 @@ function _pxUsed() {
   return [...people.slice(0, cap - (place ? 1 : 0)), ...(place ? [place] : [])];
 }
 function _pxNeedRefs(used) { return used.length > 1 || used.some(x => x.kind === 'where'); }
+function _pxUseRefs(used) {
+  return _pxRefsShown() && !_pxStartCtx() && !_pxFlexOn()
+    && (_pxNeedRefs(used) || (used.length > 0 && PX.forceRefs));
+}
 // THREE PICTURES PER SHOT (owner, 22 Nov 2026, feedback 3): H3 References takes 3 pictures in total.
 // Every character and the place get ONE first (their slot above); the pictures still free go, one at a
 // time and in order, to the characters that carry more pictures of their own. So one character alone
@@ -3303,7 +3290,7 @@ function _pxWrite() {
   const used = _pxSlots();
   const want = _pxExpected();
   const sw = document.getElementById('h3_refs');
-  if (sw) sw.checked = _pxNeedRefs(used) && _pxRefsShown() && !_pxLocked();
+  if (sw) sw.checked = _pxUseRefs(used);
   PX.written = want.slice();
   // One write: the per-field updates below each run updateDerived(); none of them may read a
   // half-written set as someone else's change (that turned a place into a face).
@@ -3378,7 +3365,6 @@ function _pxSlotState(slot, n) {
   if (slot === 'start') return _pxStartOk() ? 'ok' : 'off';
   if (!_pxFaceOk()) return 'off';
   const extra = slot === 'where' || n >= 1;
-  if (extra && _pxLocked()) return 'locked';
   if (extra && !_pxRefsShown()) return 'off';
   if (extra && _pxStartCtx()) return 'off';
   const hasItem = slot === 'where' ? !!_pxPlace() : n < _pxPeople().length;
@@ -3398,7 +3384,6 @@ function _pxFill(target, path) {
   if (!target || !path) return;
   _pxUnkeep();
   const st = _pxSlotState(target.slot, target.n);
-  if (st === 'locked') { if (typeof openProModal === 'function') openProModal(document.querySelector('[data-px-slot="where"]'), 'feature_gate', null, 'chip.h3-references'); return; }
   if (st === 'off') { _pxToastOff(); return; }
   if (target.slot === 'start') { _pxSetStart(path); PX.target = null; picturesSync(); return; }
   if (target.slot === 'where') {
@@ -3440,7 +3425,6 @@ function _pxToggleChar(id) {
   if (!rec) return;
   const people = _pxPeople();
   if (!_pxFlexOn()) {
-    if (people.length >= 1 && _pxLocked()) { if (typeof openProModal === 'function') openProModal(document.getElementById('pxChars'), 'feature_gate', null, 'chip.h3-references'); return; }
     if (people.length >= 1 && _pxStartCtx()) { _pxToastOff(); return; }
     if (people.length >= 1 && !_pxRefsShown()) { _pxToastOff(); return; }
     if (people.length + (_pxPlace() ? 1 : 0) >= _pxMax()) { _pxToastFull(); return; }
@@ -3796,7 +3780,18 @@ function picturesSync() {
     const whoSlots = whoGroup.querySelector('.px-slots');
     if (whoSlots) whoSlots.hidden = flexOn || compactTextEmpty;
   }
-  const people = _pxPeople(), used = _pxUsed(), slots = _pxSlots(), refs = _pxNeedRefs(slots);
+  const people = _pxPeople(), used = _pxUsed(), slots = _pxSlots(), refs = _pxUseRefs(slots);
+  const refsMode = document.getElementById('pxRefsMode');
+  const refsToggle = document.getElementById('pxRefsToggle');
+  if (refsMode && refsToggle) {
+    refsMode.hidden = !_pxRefsShown() || flexOn || _pxStartCtx() || !slots.length;
+    refsToggle.checked = refs;
+    refsToggle.disabled = _pxNeedRefs(slots);
+    refsToggle.onchange = () => {
+      PX.forceRefs = refsToggle.checked;
+      _pxWrite();
+    };
+  }
   const usedSet = new Set(used);
   const nosOf = (it) => slots.map((s, i) => s.item === it ? i + 1 : 0).filter(Boolean);
   const picNo = (it) => { const ns = nosOf(it); return ns.length > 1 && ns[ns.length - 1] - ns[0] === ns.length - 1 ? ns[0] + '–' + ns[ns.length - 1] : ns.join(', '); };
@@ -3811,8 +3806,6 @@ function picturesSync() {
     const label = it ? (refs && usedSet.has(it) ? T('pictures.pic_n_short', 'Pic {n}', { n: picNo(it) }) + (name ? ' · ' + name : '') : name) : '';
     _pxRenderSlot(el, it, state, label, it ? pathsOf(it) : []);
     el.classList.toggle('is-target', !!t && t.slot === 'who' && t.n === n && state === 'ok');
-    const pro = el.querySelector('.pro-tag');
-    if (pro) pro.hidden = !(n >= 1);
   });
   // Where
   // Feedback 5: the place is the 4th slot in the Who's-in-it row; it shows exactly when the old Where group did.
@@ -3830,7 +3823,6 @@ function picturesSync() {
   if (wn) {
     let msg = '';
     if (flexOn) msg = T('pictures.flex_voice_only', "H3 Flex doesn't use face or place pictures — picked characters speak their lines with their saved voices.");
-    else if (_pxLocked()) msg = T('pictures.free_line_short', 'Free: one face. Pro: up to 3 pictures.');
     else if (_pxVoiceReserve() && _pxRefsShown()) msg = T('pictures.voice_takes_one', 'The voice sample uses one of the 3 pictures.');
     else if (_pxStartCtx() && _pxRefsShown()) msg = T('pictures.start_one_face_short', 'With a start picture: one face.');
     // Feedback 5: no helper line under the pictures; the same words are the tooltip of the question and the slots.
@@ -3950,7 +3942,6 @@ function _pxWireOnce() {
     const t = _pxTargetOf(e.target);
     if (!t || e.target.closest('#pxCrop')) return;
     const st = _pxSlotState(t.slot, t.n);
-    if (st === 'locked') { if (typeof openProModal === 'function') openProModal(e.target.closest('[data-px-slot]'), 'feature_gate', null, 'chip.h3-references'); return; }
     if (st === 'off') { _pxToastOff(); return; }
     if (st === 'full') { _pxToastFull(); return; }
     PX.target = t;
@@ -5683,7 +5674,7 @@ async function poll() {
     // submitted params when prog hasn't reported yet (the load phase's
     // very first tick).
     const isH3 = cur.engine === 'h3';
-    const h3Speed = isH3
+    const h3Speed = cur.h3_refs && isH3 ? T('engines.references', 'References') : isH3
       ? ((prog && prog.h3_speed) ? (prog.h3_speed === 'fast' ? T('queue.fast', 'Fast')
                                     : prog.h3_speed === 'flex' ? T('queue.pika_h3_flex', 'Pika H3 Flex') : T('queue.best', 'Best'))
                                   : (typeof h3JobSpeedLabel === 'function' ? h3JobSpeedLabel(cur) : ''))

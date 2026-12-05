@@ -915,7 +915,6 @@
                   <div class="px-slot-empty">
                     <span class="pi-pair" aria-hidden="true"><span class="pi" data-icon="person"></span><span class="pi" data-icon="thing"></span></span>
                     <span data-i18n="pictures.person_or_thing">Person or thing</span>
-                    <span class="pro-tag" data-pro-feature="h3-references">Pro</span>
                     <button type="button" class="px-browse" data-px-browse="who" data-i18n="pictures.browse">Browse…</button>
                   </div>
                   <img class="px-slot-img" alt="">
@@ -926,7 +925,6 @@
                   <div class="px-slot-empty">
                     <span class="pi-pair" aria-hidden="true"><span class="pi" data-icon="person"></span><span class="pi" data-icon="thing"></span></span>
                     <span data-i18n="pictures.person_or_thing">Person or thing</span>
-                    <span class="pro-tag" data-pro-feature="h3-references">Pro</span>
                     <button type="button" class="px-browse" data-px-browse="who" data-i18n="pictures.browse">Browse…</button>
                   </div>
                   <img class="px-slot-img" alt="">
@@ -938,7 +936,6 @@
                   <div class="px-slot-empty">
                     <span class="pi" data-icon="place" aria-hidden="true"></span>
                     <span data-i18n="pictures.place">A place</span>
-                    <span class="pro-tag" data-pro-feature="h3-references">Pro</span>
                     <button type="button" class="px-browse" data-px-browse="where" data-i18n="pictures.browse">Browse…</button>
                   </div>
                   <img class="px-slot-img" alt="">
@@ -954,6 +951,10 @@
               </div>
               <div class="help-pop" id="pxLinesHelp" hidden></div>
             </div>
+            <label id="pxRefsMode" hidden>
+              <input type="checkbox" id="pxRefsToggle">
+              <span data-i18n="pictures.use_pika_refs">References · Pika H3 Flex</span>
+            </label>
             <div class="px-get" id="pxGetSlot">
               <div class="h3-refs-get" id="h3RefsGet" style="display:none">
                 <p class="h3-refs-plan" id="h3RefsPlan"></p>
@@ -1030,17 +1031,10 @@
                 <div class="picker-recent-strip" id="picker_recent_h3_reference"></div>
               </div>
             </div>
-            <!-- References (Pro ledger row h3-references): MiniMax H3's own reference model, up to
-                 three pictures (people, things, places) the shot is built around. _h3RefsUpdate() in
-                 queue.js shows it on H3 Text from /status h3.references. ONE tier switch: `locked`
-                 (Free) draws the same switch greyed with one line and the Pro door on click; `offered`
-                 (Pro with the recipe) makes it live. On, the photo above is Picture 1 and two more
-                 slots open; before the first use the Get panel says what the download takes on this
-                 Mac. h3_refs, h3_reference2 and h3_reference3 are in the make_job allowlist. -->
+            <!-- References uses the public Ref2VA model and Pika H3 Flex adapter. -->
             <div class="h3-refs" id="h3RefsBlock" style="display:none">
               <label class="h3-refs-switch" id="h3RefsSwitch"><input type="checkbox" name="h3_refs" id="h3_refs" value="on" onchange="h3RefsChanged()">
-                <span data-i18n="h3RefsBlock.references_build_the_shot"><strong>References</strong> · build the shot around up to 3 pictures: people, things or places</span><span class="pro-tag" data-pro-feature="h3-references">Pro</span></label>
-              <p class="pro-note" id="h3RefsFreeLine" hidden></p>
+                <span data-i18n="h3RefsBlock.references_build_the_shot"><strong>References</strong> · build the shot around up to 3 pictures: people, things or places</span></label>
               <div class="hint" id="h3RefsHint" style="display:none" data-i18n="h3RefsBlock.hint_pictures">The pictures are not the first frame: your prompt decides the shot and can name them ("the woman from Picture 2"). Clips of 5 seconds.</div>
               <div class="h3-refs-more" id="h3RefsMore" style="display:none">
               <div class="picker h3-refs-picker" data-key="h3_reference2">

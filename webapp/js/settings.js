@@ -2222,7 +2222,6 @@ const PRO_DOOR_RE = /^[a-z0-9]+(?:[._-][a-z0-9]+){0,7}$/;
 let proDoor = 'topbar';
 // perk id (pro_perks.json, the PRO chips' data-pro-feature) -> the kicker; only perks that really lock a control.
 const PRO_KICKERS = {
-  'h3-references': () => T('proModal.kicker_references', 'References is part of Pro'),
   'revoice': () => T('proModal.kicker_revoice', 'Re-voice is part of Pro'),
   'ltx-crisper-detail': () => T('proModal.kicker_crisper', 'Crisper detail is part of Pro'),
   'h3-flex-turbo': () => T('proModal.kicker_flex_turbo', 'Faster Flex Turbo is part of Pro'),
@@ -2728,10 +2727,6 @@ const PRO_FEATURES = [
     line: T('settings.faster_ming_image_line', 'Ming-Image 0.2 Design renders faster on Pro with the same text accuracy: over twice as fast at Standard (1 MP), about 43 s instead of 96 s, and about 1.3x faster at High (4 MP), about 4 min 30 s instead of 5 min 45 s, on dense layouts on an M4 Max 64 GB. Macs with 24 GB or more.'),
     short: T('settings.faster_ming_image_short', 'over twice as fast at Standard (1 MP) and about 1.3x faster at High (4 MP), with the same text accuracy, on Macs with 24 GB or more.'),
     where: T('settings.faster_ming_image_where', 'Images, Ming-Image 0.2 Design, Standard (1 MP) or High (4 MP)') },
-  { id: 'h3-references', name: T('settings.references_on_hailuo_h3', 'References on Hailuo H3'),
-    line: T('settings.references_line', 'Build a new Hailuo H3 shot around up to 3 pictures of people, things or places: they keep their look in the scene your prompt describes. 5-second clips; a one-time download of about 43 GB. Macs with 32 GB or more.'),
-    short: T('settings.references_short', 'the people, things and places in your pictures keep their look in the shot your prompt describes.'),
-    where: T('settings.references_where', 'Hailuo H3, Text, under Face to keep') },
   { id: 'vertical-ai-fill', name: T('settings.make_it_vertical_ai_fill', 'Make it vertical (AI fill)'),
     line: T('settings.ai_paints_real_picture_above', 'AI paints real picture above and below, as if the clip was shot tall. For Macs with 48 GB or more.'),
     short: T('settings.ai_paints_real_picture_above_2', 'AI paints real picture above and below. For Macs with 48 GB or more.'),
@@ -2911,8 +2906,6 @@ const PRO_WINDOW_SKIP = new Set(['ltx-faster', 'ltx-fast-draft', 'h3-faster', 'h
 const PRO_WINDOW_FIRST = { name: T('settings.new_features_first', 'New features first'), line: T('settings.new_features_first_line', 'New Pro features arrive in your updates as they are finished, at no extra cost.') };
 // Our own renders only (assets/pro/window and the What's new clips already in the Studio): small, lazy, muted.
 const PRO_WINDOW_MEDIA = {
-  'h3-references': { video: '/assets/pro/window/references.mp4', poster: '/assets/pro/window/references.webp', shape: 'square', sound: true,
-    cap: T('pro.media_references', 'Three pictures in, one Hailuo H3 scene out.') },
   'h3-reference-voices': { video: '/assets/pro/window/voices.mp4', poster: '/assets/pro/window/voices.webp', sound: true,
     cap: T('pro.media_voices', 'Two characters, each speaking in a saved voice.') },
   'revoice': { video: '/assets/pro/window/revoice.mp4', poster: '/assets/pro/window/revoice.webp', sound: true,
@@ -2922,7 +2915,7 @@ const PRO_WINDOW_MEDIA = {
   'ltx-crisper-detail': { img: '/assets/pro/window/crisper.webp', shape: 'wide',
     cap: T('pro.media_crisper', 'The same LTX-2.5 shot: Free, then Pro with Crisper detail.') },
 };
-const PRO_WINDOW_ORDER = ['h3-references', 'vertical-ai-fill', 'h3-reference-voices', 'revoice', 'ltx-crisper-detail'];
+const PRO_WINDOW_ORDER = ['vertical-ai-fill', 'h3-reference-voices', 'revoice', 'ltx-crisper-detail'];
 function proOnlyListHtml() {
   const isPicture = id => /image/.test(id || '') || /^ph3-/.test(id || '');
   const known = new Set(PRO_FEATURES.map(f => f.id));

@@ -756,7 +756,7 @@ function modelsStatusText(row, st) {
 // The "Pro" tag is a door to the short Pro window, opened at that feature, wearing a slow, faint copy of the
 // Get Pro button's travelling ring (still under reduced motion). Counted as pro_click with fixed words:
 // where models_tag (the tag) or models_row (the row's "See what Pro adds"), action open.
-const MODELS_PRO_PERK = {'feature:h3_flex_turbo': 'h3-flex-turbo', 'feature:h3_refs': 'h3-references'};
+const MODELS_PRO_PERK = {'feature:h3_flex_turbo': 'h3-flex-turbo'};
 function modelsProPerk(row) { return MODELS_PRO_PERK[row && row.id] || String((row && row.id) || '').replace(/^feature:/, '').replace(/_/g, '-'); }
 function modelsOpenPro(opener, row, where) {
   if (document.documentElement.dataset.pro && typeof openYourPro === 'function') {

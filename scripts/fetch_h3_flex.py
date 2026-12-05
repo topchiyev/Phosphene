@@ -248,12 +248,12 @@ def plan_tensors(src: Source) -> dict:
     return plan
 
 
-def convert(source: Path, write) -> None:
+def convert(source: Path, write, *, metadata=METADATA) -> None:
     """Re-lay the source out, calling write(bytes) in order. Tensors are stored in
     sorted-name order so the bytes never depend on a hash-map order."""
     plan = plan_tensors(Source(source))
     keys = sorted(plan)
-    header: dict = {"__metadata__": METADATA}
+    header: dict = {"__metadata__": metadata}
     off = 0
     for k in keys:
         shape = plan[k][0]

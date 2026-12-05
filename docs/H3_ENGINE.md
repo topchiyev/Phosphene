@@ -539,9 +539,27 @@ at 1344×768, which on a Mac is the dense 15 s cell Flex does not take yet.
 
 The adapter costs ~4% per forward (runtime low-rank matmul) and ~1.8 GiB.
 "Run" peak is the Q8 text encoder phase, which the prompt cache skips. Whisper reads the
-scripted lines back verbatim on both test clips. Ref2VA is not offered: Pika's
-Ref2VA adapter targets the separate Ref2VA trunk (`transformer_ref`, ~20 GB as
-Q8), which this pack does not carry.
+scripted lines back verbatim on both test clips.
+
+**References with Pika H3 Flex.** In Studio, choose Hailuo H3 and Text, add up to
+three pictures, and select **References · Pika H3 Flex**. This mode uses the
+separate `h3-ref2va-q8` pack and Pika's public `ref2va/adapter.safetensors`.
+**Get References** builds missing assets in the Hailuo H3 models folder. An
+existing Q8 pack is reused. This mode checks acceptance of the MiniMax H3
+Community License and runs the six-forward Pika schedule locally.
+
+To run a source checkout against the engines and weights from an existing
+Phosphene Mac installation:
+
+```bash
+phosphene_app="$HOME/Library/Application Support/Phosphene"
+PORT=8298 \
+LTX_MLX_PATH="$phosphene_app/app/current/ltx-2-mlx" \
+LTX_H3_ROOT="$phosphene_app/app/current/minimax-h3-mlx" \
+LTX_H3_MODELS="$phosphene_app/models/hailuo-h3" \
+LTX_MODELS_DIR="$phosphene_app/models" \
+./run_panel.sh
+```
 
 **Licence.** The adapter is a MiniMax H3 Model Derivative (copyright Mellis,
 Inc.) under the MiniMax H3 Community License — same territory exclusion (US,

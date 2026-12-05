@@ -17861,22 +17861,18 @@ def h3_supports_reference() -> bool:
     return _h3_runner_has_flag("--reference")
 
 
-# ---- References (Pro ledger row h3-references): MiniMax H3's own reference model -------------
-# Up to three pictures (people, things, places) that the shot is built around, rendered with the
-# H3 reference model instead of the first-frame model (h3_refs.py has the why and the numbers).
-# Which files, the adapter strength and the sampler come from the Pro add-on by name; Free has
-# no add-on and the switch is not offered.
-def h3_refs_spec() -> dict | None:
-    """What References fetches and runs, from the Pro add-on. None on Free."""
-    if not bool(pro_status().get("active")):  # the Pro gate of ledger row h3-references
-        return None
-    spec = _h3_pro_addon("h3_references")
-    return spec if h3_refs.spec_ok(spec) else None
+# ---- References: MiniMax Ref2VA with the public Pika adapter -------------------------------
+def h3_refs_spec() -> dict:
+    return h3_refs.PUBLIC_SPEC
 
 
 def _h3_refs_models_root() -> Path | None:
     root = h3_paths().get("models_root")
     return Path(root) if root else None
+
+
+def h3_refs_runner_supported() -> bool:
+    return h3_supports_reference() and _h3_runner_has_flag("--pika-flex")
 
 
 def h3_refs_paths(spec: dict | None = None) -> dict:
@@ -17892,29 +17888,25 @@ def _h3_refs_free_gb(root: Path | None) -> float | None:
 
 
 def h3_refs_status() -> dict:
-    """/status h3.references: offered / ready / building, and why not (no recipe).
-
-    THE TIER IS ONE SWITCH: `locked` (Free sees the familiar switch greyed with one line) is
-    `not active` here, and the recipe comes from h3_refs_spec(). Moving References to Free is
-    that gate plus the recipe moving into public code (docs/STATE.md, "References to Free")."""
-    active = bool(pro_status().get("active"))
-    spec = h3_refs_spec() if active else None
-    paths = h3_refs_paths(spec) if spec else {"files_ok": False, "missing": []}
-    st = h3_refs.state()
+    """/status h3.references: availability of the H3 runtime and local Ref2VA assets."""
+    spec = h3_refs_spec()
     root = _h3_refs_models_root()
+    paths = h3_refs.paths(root, spec)
+    st = h3_refs.state()
+    runner = h3_refs_runner_supported()
+    plan = h3_refs.plan(root, spec, _h3_refs_free_gb(root), float(SYSTEM_RAM_GB or 0) or None)
     return {
-        "pro": True, "pro_active": active, "offered": spec is not None, "locked": not active,
-        "plan": h3_refs.plan(root, spec, _h3_refs_free_gb(root) if spec else None,
-                             float(SYSTEM_RAM_GB or 0) or None),
-        "available": bool(spec is not None and paths["files_ok"] and h3_supports_reference()),
+        "pro": False, "locked": False, "offered": root is not None,
+        "install_available": bool(root and runner and plan["ram_ok"]),
+        "plan": plan,
+        "available": bool(paths["files_ok"] and runner and plan["ram_ok"]),
         "installing": st.get("status") == "running", "step": st.get("step") or "",
         "mb": int(st.get("mb") or 0), "total_mb": int(st.get("total_mb") or 0),
         "error": st.get("error") if st.get("status") == "failed" else None,
-        "reason": ("pro_required" if not active else "not_in_this_install" if spec is None
-                   else "runner" if not h3_supports_reference()
-                   else "not_downloaded" if not paths["files_ok"] else "ok"),
+        "reason": ("h3_needed" if root is None else "runner" if not runner
+                   else "ram" if not plan["ram_ok"] else "not_downloaded" if not paths["files_ok"] else "ok"),
         "missing": paths.get("missing") or [],
-        "gb": (spec or {}).get("gb"), "download_gb": (spec or {}).get("download_gb"),
+        "gb": spec["gb"], "download_gb": plan["download_gb"],
         "max_pictures": int((spec or {}).get("max_pictures") or h3_refs.MAX_PICTURES),
         "forwards": max(1, int((spec or {}).get("steps") or 5) - 1),
         "modes": list(h3_refs.MODES), "name": h3_refs.NAME,
@@ -17923,10 +17915,14 @@ def h3_refs_status() -> dict:
 
 
 def h3_refs_install(push_log) -> dict:
-    """POST /h3/references/install: fetch and build References on this Mac (Pro, one at a time)."""
+    """POST /h3/references/install: prepare the public Ref2VA weights and Pika adapter."""
     spec = h3_refs_spec()
     root = _h3_refs_models_root()
     paths = h3_paths()
+    if root is None:
+        return {"ok": False, "error": "Install Hailuo H3 first."}
+    if not h3_refs_runner_supported():
+        return {"ok": False, "error": "References requires a Hailuo H3 runner with Pika H3 Flex support."}
     return h3_refs.start(root, spec, H3_ROOT, paths.get("python"), push_log,
                          free_gb=_h3_refs_free_gb(root), ram_gb=float(SYSTEM_RAM_GB or 0) or None,
                          gate=_h3_refs_build_gate)
@@ -17943,12 +17939,8 @@ def h3_refs_refusal(params: dict | None) -> dict | None:
     if not p.get("h3_refs") or str(p.get("mode") or "t2v").strip().lower() not in h3_refs.MODES:
         return None
     spec = h3_refs_spec()
-    if not spec:
-        return {
-            "error": (f"{h3_refs.NAME} is part of Phosphene Pro, and Pro is not active "
-                      "on this Mac. Switch References off to render with Face to keep."),
-            "code": "h3_refs_unavailable",
-        }
+    if _h3_refs_models_root() is None:
+        return {"error": "References requires Hailuo H3.", "code": "h3_refs_unavailable"}
     floor = h3_refs.min_ram_gb(spec)
     if SYSTEM_RAM_GB and float(SYSTEM_RAM_GB) + 0.5 < floor:
         return {
@@ -17957,9 +17949,9 @@ def h3_refs_refusal(params: dict | None) -> dict | None:
                       "render with Face to keep."),
             "code": "h3_refs_ram",
         }
-    if h3_available() and not h3_supports_reference():
+    if not h3_refs_runner_supported():
         return {
-            "error": (f"{h3_refs.NAME} needs a newer Hailuo H3. "
+            "error": (f"{h3_refs.NAME} needs a newer Hailuo H3 runner with Pika H3 Flex support. "
                       + _dist.say("Press Update in Pinokio (your downloads stay), then come back.",
                                   "Phosphene updates it by itself; if this stays, quit and reopen Phosphene.")),
             "code": "h3_refs_runner",
@@ -22711,9 +22703,9 @@ def h3_status() -> dict:
         # Speed switch "Fast" (TaoMate 3-step adapter). Same three-cause shape as Turbo.
         "reference": {"supported": bool(available and h3_supports_reference()),
                       "modes": list(H3_REFERENCE_MODES), "size": H3_REFERENCE_SIZE},
-        # References (Pro): MiniMax H3's own reference model, up to three pictures.
+        # References: MiniMax H3 Ref2VA with Pika H3 Flex, up to three pictures.
         "references": (h3_refs_status() if available else
-                       {"pro": True, "offered": False, "locked": False, "available": False, "installing": False,
+                       {"pro": False, "offered": False, "locked": False, "available": False, "installing": False,
                         "reason": "h3_" + paths["reason"], "name": h3_refs.NAME,
                         "max_pictures": h3_refs.MAX_PICTURES, "modes": list(h3_refs.MODES)}),
         "revoice": (h3_revoice_status() if available else
@@ -45587,8 +45579,8 @@ def make_job(form: dict[str, list[str]] | dict[str, str], *,
     # Face to keep: an uploaded still the runner packs as a reference image.
     # Kept only for Text / Image on H3; the worker re-checks the file.
     _h3_reference = (f("h3_reference", "") or "").strip()
-    # References (Pro): two more pictures and the switch that renders with MiniMax H3's own
-    # reference model (h3_refs.py). Kept only for H3 Text; the worker re-checks Pro and files.
+    # References: two more pictures and the switch that renders with MiniMax H3's own
+    # reference model (h3_refs.py). Kept only for H3 Text; the worker re-checks the files.
     _h3_reference2 = (f("h3_reference2", "") or "").strip()
     _h3_reference3 = (f("h3_reference3", "") or "").strip()
     _h3_refs = f("h3_refs", "").strip().lower() in ("1", "true", "on", "yes")
@@ -46005,7 +45997,7 @@ def make_job(form: dict[str, list[str]] | dict[str, str], *,
             # Face to keep (reference image path). SAME allowlist trap.
             "h3_reference": (_h3_reference if (_engine == "h3" and mode_in in H3_REFERENCE_MODES)
                              else ""),
-            # References (Pro): the switch and pictures 2 and 3. SAME allowlist trap.
+            # References: the switch and pictures 2 and 3.
             "h3_refs": bool(_h3_refs and _engine == "h3" and mode_in in h3_refs.MODES),
             "h3_reference2": (_h3_reference2 if (_h3_refs and _engine == "h3" and mode_in in h3_refs.MODES)
                               else ""),
@@ -46468,11 +46460,7 @@ def make_job(form: dict[str, list[str]] | dict[str, str], *,
         if len(_selected_characters) > 1:
             job["params"]["character_ids"] = [c["id"] for c in _selected_characters]
         job["params"]["character_face_lora"] = False
-        if _engine == "h3" and pictures and not bool(pro_status().get("active")):
-            job["params"]["refs_note"] = ("On Hailuo H3, a character's pictures go into References, which is part "
-                                          "of Phosphene Pro, so this clip uses the character's voice but not "
-                                          "their pictures.")
-        elif pictures:
+        if pictures and mode_in in h3_refs.MODES:
             job["params"]["h3_refs"] = True
             # Character pictures route to References: clear auto-defaulted flags that the
             # caller did not explicitly ask for, while preserving explicit selections so
@@ -50121,7 +50109,7 @@ def run_h3_job_inner(job: dict) -> None:
                      f"{_total:.2f} — above {H3_LORA_STACK_STRENGTH_ADVISORY:g} the "
                      f"stack tends to break motion. Lower one if the clip judders.")
 
-    # References (Pro) runs on its own sampler: skip resolving speed-adapter files for it
+    # References runs on its own sampler: skip resolving speed-adapter files for it
     # (a missing Fast adapter must not stop a References clip), without silently clearing the
     # requested flags before the References warning logic below can inspect and report them.
     _refs_mode = bool(p.get("h3_refs") and mode in h3_refs.MODES)
@@ -50501,7 +50489,7 @@ def run_h3_job_inner(job: dict) -> None:
              "your next LTX render.")
         HELPER.kill()
 
-    # ---- References (Pro): MiniMax H3's reference model --------------------
+    # ---- References: MiniMax H3 Ref2VA with Pika H3 Flex --------------------
     # The switch on, H3 Text, one 5 s window: the reference model, its own
     # sampler and adapter, up to three pictures, nothing else stacked (no
     # speed switch, no Clean up sound, no LoRA: none was measured on it).
@@ -50509,10 +50497,9 @@ def run_h3_job_inner(job: dict) -> None:
     refs_spec: dict = {}
     refs_paths: dict = {}
     if p.get("h3_refs") and mode in h3_refs.MODES:
-        refs_spec = h3_refs_spec() or {}
-        if not refs_spec:
-            raise RuntimeError(f"{h3_refs.NAME} is part of Phosphene Pro, and Pro is not active "
-                               "on this Mac. Switch References off to render with Face to keep.")
+        refs_spec = h3_refs_spec()
+        if not h3_refs_runner_supported():
+            raise RuntimeError("References requires a Hailuo H3 runner with Pika H3 Flex support.")
         # The memory floor first: a smaller Mac never sees Get References, so the
         # not-downloaded message would point at a button it does not have.
         _refs_floor = h3_refs.min_ram_gb(refs_spec)
@@ -50868,8 +50855,7 @@ def run_h3_job_inner(job: dict) -> None:
                 _refs_prompt = _refs_prompt.replace("\n\nsummary:",
                     "\n<Audio 1> is the voice timbre reference for <Subject 1>'s voice.\n\nsummary:", 1)
             cmd[cmd.index(prompt)] = _refs_prompt
-        push(f"[h3] {h3_refs.NAME}: {len(refs_pictures)} picture(s) on MiniMax H3's reference "
-             "model, running natively on Apple Silicon (MLX). Powered by MiniMax H3.")
+        push(f"[h3] {h3_refs.NAME}: {len(refs_pictures)} picture(s) with {refs_spec['credit']} (MLX).")
         _ref_src = ""
     if _ref_src and mode in H3_REFERENCE_MODES:
         if not h3_supports_reference():
