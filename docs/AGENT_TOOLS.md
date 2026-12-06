@@ -102,3 +102,62 @@ Phosphene.
 ```
 
 Cheap (no disk walk), safe to poll. Tests: `test_agent_tools.py`.
+
+## Phosphene Ref2VA on macOS
+
+Open **Phosphene Ref2VA** before rendering. The bundled stdio server connects
+to this app on loopback port 8299. Its path stays the same after an app update.
+To register it once for all projects, run the command from
+`GET http://127.0.0.1:8299/agents/info` under `agents.codex`, or use
+
+```bash
+codex mcp add phosphene -- /usr/bin/python3 "$HOME/Applications/Phosphene Ref2VA.app/Contents/Resources/agents/phosphene_mcp.py"
+```
+
+Start with `phosphene_status`. Its `ref2va` section reports model and adapter
+availability. Model installation and licence acceptance stay in Studio.
+Supply absolute paths to local files. Studio keeps uploaded copies of
+references and recordings, including during H3 checks. No project is required.
+
+| Tool | Use |
+|---|---|
+| `phosphene_h3_ref2va` | Up to nine pictures, first and last frames, 2–15 seconds of motion reference, and three timed recordings in a 3 or 5 second shot. Use `check_only: true` for memory admission without a render. |
+| `phosphene_lip_sync` | Drive LTX or H3 with one recording. LTX can generate a separate sound bed from `scene_prompt` during the same job. |
+| `phosphene_add_sound` | Score the selected clip with picture-matched H3 effects. Exports silent picture and a stereo 48 kHz WAV. Listen for unwanted voices. |
+| `phosphene_face_fix` | Check the size and frame limits with `check_only: true`, then queue the 2× pass. |
+| `phosphene_h3_image` | Generate or edit stills using the MiniMax H3 Image pack. Refuses to substitute another model. |
+
+Example arguments for `phosphene_h3_ref2va`
+
+```json
+{
+  "prompt": "@image1 says @audio1. Follow the motion of @video1 from @start to @end.",
+  "references": ["/path/actor.png"],
+  "start_frame": "/path/start.png",
+  "end_frame": "/path/end.png",
+  "previs": {"path": "/path/motion.mp4", "in": 1, "out": 5},
+  "dialogue": [{"path": "/path/line.wav", "in": 0, "out": 2.5, "at": 0.4}],
+  "quality": "draft",
+  "seconds": 5,
+  "seed": 42,
+  "separate_audio": true,
+  "check_only": true
+}
+```
+
+Review the verdict and submit with `check_only: false` to queue. File order
+defines tag numbers. Source trim and shot offsets are in seconds. Overlapping
+lines play together. Verify speaker assignment and lip sync visually.
+Use `quality: "high"` for native 1024 × 576 landscape video. For the general
+`phosphene_make_video` tool also set `native_size: true`.
+
+Dialogue and Add Sound default to separate audio. A dialogue-only render
+delivers silent video. A reference shot without dialogue retains H3 sound.
+For picture-matched effects, pass the chosen clip as `video` and describe
+its ambience in `prompt` to `phosphene_add_sound`.
+
+Call `phosphene_wait` with the returned `job_id`. For short client timeouts,
+poll with `timeout_sec: 15` until `finished` is true. Check `ok` and
+`files`. Separate exports identify `silent_video` and, when generated,
+`scene_wav`. Upscale only the silent video and retain the WAV from the
+source job. Leave both files in Outputs for the user to copy in Finder.

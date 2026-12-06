@@ -28,8 +28,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from phosphene_client import NotRunning, Phosphene, PhospheneError, WaitCancelled, find_servers, row_outputs  # noqa: E402
 
+from ref2va_mcp import Ref2VATools, TOOLS as REF_TOOLS, validate
+
 SERVER_NAME = "phosphene"
-SERVER_VERSION = "1.0.0"
+SERVER_VERSION = "1.1.0"
 PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
 
 _WAIT = {"type": "boolean", "description": "Wait until it is finished and return the file paths "
@@ -49,6 +51,7 @@ TOOLS = [
      "inputSchema": {"type": "object", "required": ["prompt"], "additionalProperties": False, "properties": {
          "prompt": {"type": "string"},
          "engine": {"type": "string", "enum": ["ltx", "h3"], "default": "ltx"},
+         "native_size": {"type": "boolean", "default": False, "description": "Skip export scaling. Use high for 1024×576."},
          "image": {"type": "string", "description": "Absolute path of a start-frame picture (makes it image-to-video)."},
          "quality": {"type": "string", "description": "LTX: quick | balanced (default) | standard | high | high_720p. "
                                                       "H3: draft (default) | fast_hd | standard | high (see phosphene_status)."},
@@ -138,6 +141,10 @@ _ANNOTATIONS = {
     "phosphene_fetch": ("Copy finished files to a folder", {"readOnlyHint": False, "destructiveHint": True}),
     "phosphene_stop": ("Stop the current render", {"readOnlyHint": False, "destructiveHint": True}),
 }
+REF_SCHEMAS = {t["name"]: t["inputSchema"] for t in REF_TOOLS}
+TOOLS.extend(REF_TOOLS)
+for _t in REF_TOOLS:
+    _ANNOTATIONS[_t["name"]] = (_t["title"], {"readOnlyHint": False, "destructiveHint": False})
 for _t in TOOLS:
     _title, _hints = _ANNOTATIONS[_t["name"]]
     _t["title"] = _title
@@ -155,13 +162,17 @@ def _slim(row: dict) -> dict:
     files = row_outputs(row)
     if files:
         out["files"] = files
+        if p.get("separate_audio") and row.get("output_path"):
+            out["silent_video"] = row["output_path"]
+            if row.get("scene_wav"):
+                out["scene_wav"] = row["scene_wav"]
     return {k: v for k, v in out.items() if v not in (None, "", [])}
 
 
 _CALL = threading.local()   # per tools/call thread: .cancelled (its threading.Event), .ph (the studio it is bound to)
 
 
-class Tools:
+class Tools(Ref2VATools):
     def __init__(self, url: str | None = None):
         self._url = url
         self._ph = None
@@ -204,8 +215,10 @@ class Tools:
         return info
 
     def phosphene_make_video(self, prompt, engine="ltx", image=None, quality=None, seconds=None, seed=None,
-                             label=None, wait=False) -> dict:
-        doc = self.ph().video(prompt, engine=engine, image=image, quality=quality, seconds=seconds, seed=seed, label=label)
+                             label=None, wait=False, native_size=False) -> dict:
+        doc = self.ph().video(prompt, engine=engine, image=image, quality=quality, seconds=seconds,
+                              seed=seed, label=label,
+                              extra={"upscale": "off", "h3_upscale": "off"} if native_size else None)
         return self._queued(doc["id"], wait)
 
     def phosphene_make_image(self, prompt, n=1, aspect="16:9", seed=None, wait=False) -> dict:
@@ -265,6 +278,8 @@ def call_tool(tools: Tools, name: str, arguments: dict) -> dict:
     if fn is None or name not in {t["name"] for t in TOOLS}:
         return {"content": [{"type": "text", "text": f"Unknown tool {name}."}], "isError": True}
     try:
+        if name in REF_SCHEMAS:
+            validate(arguments, REF_SCHEMAS[name], name)
         result = fn(**(arguments or {}))
         return {"content": [{"type": "text", "text": json.dumps(result, indent=2, default=str)}],
                 "structuredContent": result, "isError": False}
@@ -276,7 +291,7 @@ def call_tool(tools: Tools, name: str, arguments: dict) -> dict:
         if e.body.get("code"):
             detail["code"] = e.body["code"]
         return {"content": [{"type": "text", "text": json.dumps(detail)}], "isError": True}
-    except TypeError as e:
+    except (TypeError, ValueError, OverflowError, OSError) as e:
         return {"content": [{"type": "text", "text": f"Bad arguments for {name}: {e}"}], "isError": True}
 
 
@@ -294,7 +309,7 @@ def handle(tools: Tools, msg: dict) -> dict | None:
                    "capabilities": {"tools": {"listChanged": False}},
                    "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
                    "instructions": "Phosphene renders video, images, speech and music locally on this Mac. "
-                                   "Call phosphene_status first. Renders take minutes: queue, then phosphene_wait."})
+                                   "Call phosphene_status first. Queue then phosphene_wait. Leave files in Outputs unless explicitly asked to copy."})
     if method == "ping":
         return ok({})
     if method == "tools/list":
@@ -373,4 +388,6 @@ def serve(stdin=sys.stdin, stdout=sys.stdout, url: str | None = None) -> None:
 
 
 if __name__ == "__main__":
-    serve()
+    # A standalone bundle always targets its own Studio, even beside another installation.
+    bundled = (Path(__file__).resolve().parents[1] / "studio.tar.gz").is_file()
+    serve(url="http://127.0.0.1:8299" if bundled else None)

@@ -14,6 +14,7 @@ res="$bundle/Contents/Resources"
 mkdir -p "$res" "$bundle/Contents/MacOS"
 echo "$rev" > "$res/revision"
 git archive --format=tar "$rev" | gzip -1 > "$res/studio.tar.gz"
+git archive "$rev" agents | tar -xf - -C "$res"
 cp scripts/mac_ref2va/launch.py "$res/"
 cp /Applications/Phosphene.app/Contents/Resources/AppIcon.icns "$res/"
 version=$(git show "$rev:VERSION")

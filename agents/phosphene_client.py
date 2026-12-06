@@ -192,7 +192,7 @@ def row_outputs(row: dict) -> list[str]:
     the whole batch is params.candidate_paths."""
     paths = []
     params = row.get("params") if isinstance(row.get("params"), dict) else {}
-    for v in [row.get(k) for k in ("output_path", "output_paths", "outputs", "paths")] + [params.get("candidate_paths")]:
+    for v in [row.get(k) for k in ("output_path", "scene_wav", "output_paths", "outputs", "paths")] + [params.get("candidate_paths")]:
         if isinstance(v, str) and v:
             paths.append(v)
         elif isinstance(v, list):

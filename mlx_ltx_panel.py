@@ -45335,6 +45335,8 @@ def make_job(form: dict[str, list[str]] | dict[str, str], *,
                  "- rendering with Auto instead.")
             engine_override = "auto"
         if engine_override.startswith("h3image") and not _h3image_available():
+            if f("require_image_engine", "") == "1":
+                raise ValueError("MiniMax H3 Image is unavailable. Complete its installation in Studio.")
             push(f"[image] {engine_override} is not ready on this Mac (it needs the Hailuo H3 pack and its "
                  "own download) - rendering with Auto instead.")
             engine_override = "auto"
@@ -52098,6 +52100,7 @@ def _render_h3_job(job: dict, dialogue_mix=None, sound_work=None) -> None:
     _partial_stop = job.get("_h3_stopped_after_window")
     if scene_meta:
         sidecar["scene_sound"] = scene_meta
+        job["scene_wav"] = scene_meta["path"]
     if _partial_stop:
         sidecar["stopped_early"] = True
         sidecar["h3"]["delivered_frames"] = _partial_stop["frames"]
@@ -55426,6 +55429,8 @@ def _run_job_inner(job: dict, sound_work=None) -> None:
         }
         write_sidecar(out_path.with_suffix(out_path.suffix + ".json"), sidecar)
         job["output_path"] = str(out_path)
+        if sound_work and scene_sound_meta:
+            job["scene_wav"] = scene_sound_meta["path"]
         push(f"A2V done in {sidecar['elapsed_sec']}s → {out_path.name}")
         if p.get("open_when_done"):
             subprocess.run(["open", str(out_path)], check=False)

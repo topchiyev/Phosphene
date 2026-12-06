@@ -30,7 +30,7 @@ def _safe(fn, default=None):
 def agents_payload() -> dict:
     agents_dir = P.ROOT / "agents"
     py = sys.executable
-    mcp = str(agents_dir / "phosphene_mcp.py")
+    mcp = os.environ.get("PHOSPHENE_BUNDLED_MCP") or str(agents_dir / "phosphene_mcp.py")
     cli = str(agents_dir / "phosphene_cli.py")
     h3_on = bool(_safe(P.h3_available, False))
     return {
@@ -56,6 +56,15 @@ def agents_payload() -> dict:
             "speech": {"available": bool(_safe(lambda: P.speech_status()["available"], False))},
             "music": {"available": bool(_safe(lambda: not P.music_paths()["missing"], False))},
             "image": {"available": True, "note": "the engine chosen in Settings; it downloads on first use"},
+        },
+        "ref2va": {
+            "api": 1, "max_images": 9, "max_dialogue": 3, "separate_audio": True,
+            "references_installed": _safe(lambda: bool(P.h3_refs_paths()["files_ok"]), False),
+            "previs": _safe(P.h3_previs_supported, False),
+            "recorded_dialogue": _safe(P.h3_supports_audio_drive, False),
+            "h3_image_installed": _safe(lambda: bool(P.h3image_paths()["files_ok"]), False),
+            "h3_image_max_refs": _safe(P.h3image_max_refs, 0),
+            "face_fix_adapter": _safe(P.face_fix_adapter_ready, False),
         },
         "outputs_dir": str(P.OUTPUT),
         "agents": {

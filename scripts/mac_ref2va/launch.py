@@ -55,6 +55,7 @@ if not root.exists():
 
 env = dict(os.environ, PHOSPHENE_HOME=str(home), PHOSPHENE_DISTRIBUTION="mac-app",
            PHOSPHENE_EDITION="free", PHOSPHENE_PANEL_COMMIT=sha, PHOSPHENE_H3_APP_RUNNER="0",
+           PHOSPHENE_BUNDLED_MCP=str(resources / "agents/phosphene_mcp.py"),
            LTX_PORT=str(port), LTX_MLX_PATH=str(runtime), LTX_H3_ROOT=str(h3),
            LTX_MODELS_DIR=str(home / "models"), LTX_H3_MODELS=str(home / "models/hailuo-h3"),
            LTX_OUTPUT_DIR=str(home / "outputs"), LTX_STATE_DIR=str(home / "state"),
