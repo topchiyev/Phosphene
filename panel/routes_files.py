@@ -121,7 +121,8 @@ def get_file(h, parsed) -> None:
         h.send_error(404); return
     if not path.exists():
         h.send_error(404); return
-    ctype = {".wav": "audio/wav", ".mp4": "video/mp4", ".png": "image/png",
+    ctype = {".wav": "audio/wav", ".mp3": "audio/mpeg", ".flac": "audio/flac", ".m4a": "audio/mp4",
+             ".mp4": "video/mp4", ".png": "image/png",
              ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}.get(path.suffix.lower(), "video/mp4")
     h._serve_video_with_range(path, ctype=ctype)
 
@@ -1190,7 +1191,7 @@ def post_upload(h, path, qs, ctype) -> None:
         # (reference images for i2v, audio clips for i2v_clean_audio,
         # whatever). Originally `image` only; `audio` added 2026-05-16
         # for Characters-tab i2v_clean_audio uploads.
-        field_name = next((k for k in ("image", "audio", "previs") if k in form), None)
+        field_name = next((k for k in ("image", "audio", "previs", "dialogue") if k in form), None)
         if field_name is None:
             h._json({"error": "no field 'image' or 'audio'"}, 400); return
         fld = form[field_name]
@@ -1200,6 +1201,8 @@ def post_upload(h, path, qs, ctype) -> None:
         raw = fld.file.read()
         _orig = P.Path(fld.filename)
         out_ext = _orig.suffix
+        if field_name == "dialogue" and out_ext.lower() not in P.h3_refs.AUDIO_FORMATS:
+            h._json({"error": "Choose WAV, MP3, M4A or FLAC."}, 400); return
         if field_name == "previs" and out_ext.lower() not in (".mp4", ".mov", ".webm", ".m4v"):
             h._json({"error": "Choose an MP4, MOV or WebM video."}, 400); return
         # SYS-01/SYS-02: normalize every picked IMAGE (not the audio field —
@@ -1237,9 +1240,10 @@ def post_upload(h, path, qs, ctype) -> None:
         dest = P.UPLOADS / f"{int(P.time.time()*1000)}_{safe_name}"
         dest.write_bytes(raw)
         resp = {"ok": True, "path": str(dest)}
-        if field_name == "previs":
+        if field_name in ("previs", "dialogue"):
             try:
-                resp["duration_sec"] = P.h3_previs_duration(dest)
+                resp["duration_sec"] = (P.h3_previs_duration(dest) if field_name == "previs"
+                                        else P.h3_refs.audio_duration(dest, P.FFPROBE))
             except ValueError as exc:
                 dest.unlink(missing_ok=True)
                 h._json({"error": str(exc)}, 400)

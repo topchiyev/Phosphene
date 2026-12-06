@@ -767,6 +767,10 @@ async function audioStudioUploadAudio(file) {
     AUDIO_STUDIO.audioDuration = (data.duration_sec != null) ? Number(data.duration_sec) : null;
     const sceneEl = document.getElementById('audioStudioSceneSound');
     if (sceneEl) sceneEl.checked = false;
+    if (document.getElementById('audioStudioGuideOnly')?.checked) {
+      document.getElementById('audioStudioStemAuto').checked = false;
+      audioStudioRenderSeparator();
+    }
     audioStudioRenderSlots();
     audioStudioDurationFromFile();
     audioStudioSay('');
@@ -1359,6 +1363,8 @@ function a2vLoadParams(p) {
   const sceneEl = document.getElementById('audioStudioSceneSound');
   if (sceneEl) sceneEl.checked = ['1', 'true', 'on', 'yes'].includes(String(p.a2v_scene_sound || '').toLowerCase()) || ((p.a2v_scene_sound || 'auto') === 'auto' && /^speech_/.test(String(p.audio || '').split('/').pop()));
   const scenePromptEl = document.getElementById('audioStudioScenePrompt');
+  const guideEl = document.getElementById('audioStudioGuideOnly');
+  if (guideEl) guideEl.checked = !!p.separate_audio;
   if (scenePromptEl) scenePromptEl.value = p.a2v_scene_prompt || '';
   if (stemEl) {
     const autoOn = ['1', 'true', 'on', 'yes'].includes(String(p.audio_stem_auto ?? '').trim().toLowerCase());
@@ -1548,6 +1554,7 @@ async function _a2vSplitChain(capSec, totalDur, fromSec, n) {
       fd.set('audio_conditioning_scale', String(audioConditioningScale));
     }
     fd.set('audio_start_time', String(nextStart));
+    fd.set('separate_audio', document.getElementById('audioStudioGuideOnly')?.checked ? '1' : '0');
     fd.set('a2v_scene_sound', (document.getElementById('audioStudioSceneSound') || {}).checked ? 'on' : 'off');
     fd.set('a2v_scene_prompt', (document.getElementById('audioStudioScenePrompt') || {}).value || '');
     if (stemAuto) fd.set('audio_stem_auto', 'on');
@@ -1770,6 +1777,7 @@ async function audioStudioGenerate(opts) {
       fd.set('audio_conditioning_scale', String(audioConditioningScale));
     }
     fd.set('audio_start_time', String(audioStart));
+    fd.set('separate_audio', document.getElementById('audioStudioGuideOnly')?.checked ? '1' : '0');
     if (!_onH3) {
       const sceneEl = document.getElementById('audioStudioSceneSound');
       fd.set('a2v_scene_sound', sceneEl && sceneEl.checked ? 'on' : 'off');

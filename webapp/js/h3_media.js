@@ -19,12 +19,17 @@ const visible = () => recipe.refs.slice(0, recipe.count);
 const used = () => visible().filter(s => s.path);
 const active = () => enabled && document.body.dataset.engine === 'h3' && value('mode') === 't2v';
 const basename = path => path.split('/').pop();
+const clips = () => recipe.audio || [];
+const endsAt = c => Number(c.at) + Number(c.out) - Number(c.in);
+const durations = new Map();
+const audioLimit = () => (globalThis.H3?.tiers?.find(t => t.key === value('h3_tier'))?.frames || 124) / 24;
 
 function tags() {
   const files = new Map();
   for (const k of ['start','end']) if (recipe[k]) files.set(k, recipe[k]);
   for (const s of used()) files.set('image' + s.id, s.path);
   if (recipe.video) files.set('video1', recipe.video);
+  for (const c of clips()) files.set('audio'+c.id, c.path);
   return files;
 }
 function check() {
@@ -33,12 +38,23 @@ function check() {
   for (const [name, path] of files) {
     if (missing.has(path)) issues.add('@' + name + ' · Locate ' + basename(path));
   }
-  for (const m of value('prompt').matchAll(/(?<![\w@])@(start|end|image\d+|video\d+)\b/gi)) {
+  for (const m of value('prompt').matchAll(/(?<![\w@])@(start|end|image\d+|video\d+|audio\d+)\b/gi)) {
     const name = m[1].toLowerCase();
     if (files.has(name)) continue;
     const pos = recipe.refs.findIndex(s => 'image' + s.id === name && s.path);
     issues.add(m[0] + (pos >= recipe.count ? ' · Restore slot ' + (pos+1) : ' · Choose a file or edit the prompt'));
   }
+  if (clips().length && audioLimit() > 5.17) issues.add('Choose a single clip up to 5 seconds for dialogue.');
+  for (const c of clips()) {
+    if (![c.at,c.in,c.out].every(Number.isFinite) || c.at < 0 || c.in < 0 ||
+        c.out-c.in < .0499 || c.out > (durations.get(c.path) ?? Infinity)+.001) {
+      issues.add('@audio'+c.id+' · Check the recording interval and start time');
+    } else if (endsAt(c) > audioLimit()+.001) {
+      issues.add('@audio'+c.id+' · Trim or move earlier to finish by '+audioLimit().toFixed(3)+' s');
+    }
+  }
+  el('hmOverlap').hidden = !clips().some(a => clips().some(b =>
+    a !== b && Math.min(endsAt(a),endsAt(b)) > Math.max(a.at,b.at)+.001));
   if (recipe.video && (recipe.in === '' || recipe.out === '' || recipe.in < 0 ||
       recipe.out - recipe.in < 1.999 || recipe.out - recipe.in > 15.001 ||
       (duration && recipe.out > duration + .01))) {
@@ -54,7 +70,7 @@ function check() {
 // When an old numbered recipe changes order, bind its old numbers before
 // modifying the list. Loading a recipe alone preserves its literal prompt.
 function bindNumbers() {
-  const keys = [...tags().keys()].filter(k => k !== 'video1');
+  const keys = [...tags().keys()].filter(k => k !== 'video1' && !k.startsWith('audio'));
   const field = el('prompt');
   field.value = field.value.replace(/<Picture\s+(\d+)>/gi,
     (label,n) => keys[n-1] ? '@' + keys[n-1] : label);
@@ -82,7 +98,8 @@ function estimate(force = false) {
       const r = await fetch('/h3/references/estimate', {
         method: 'POST', headers: {'Content-Type':'application/json'}, body: key
       });
-      if (r.ok) result = await r.json();
+      result = await r.json();
+      if (!r.ok) result.message = result.error || result.message;
     } catch (_) {}
     if (ticket !== requestId || !active()) return;
     const {need_gib: need, free_gib: free, verdict, mode} = result;
@@ -192,6 +209,92 @@ function insert(tag) {
   field.setRangeText(prefix + '@' + tag + ' ', field.selectionStart, field.selectionEnd, 'end');
   field.dispatchEvent(new Event('input',{bubbles:true}));
 }
+function chooseSpeech(existing) {
+  const picker = document.createElement('input');
+  picker.type = 'file';
+  picker.accept = '.wav,.mp3,.m4a,.flac';
+  picker.multiple = !existing;
+  picker.onchange = async () => {
+    if (busy) return;
+    const original = recipe;
+    busy = true;
+    check();
+    try {
+      if (!existing && clips().length + picker.files.length > 3) throw new Error('Choose up to three dialogue files.');
+      for (const file of picker.files) {
+        if (file.size >= 64*1024*1024) throw new Error('Choose an audio file under 64 MiB.');
+        const form = new FormData();
+        form.append('dialogue', file);
+        const response = await fetch('/upload', {method:'POST',body:form});
+        const data = await response.json();
+        if (recipe !== original) return;
+        if (!response.ok || !data.path) throw new Error(data.error || 'Audio upload failed.');
+        durations.set(data.path,data.duration_sec);
+        if (existing) existing.path = data.path;
+        else {
+          const id = [1,2,3].find(i=>!clips().some(c=>c.id===i));
+          const at = Math.max(0,...clips().map(endsAt));
+          (recipe.audio ||= []).push({id,path:data.path,in:0,out:+data.duration_sec.toFixed(3),at:+at.toFixed(3)});
+        }
+      }
+    } catch (e) { phosToast(e.message,{kind:'danger'}); }
+    finally { busy = false; changed(); }
+  };
+  picker.click();
+}
+function audioCard(c) {
+  const name = 'audio'+c.id;
+  const box = document.createElement('div');
+  box.className = 'hm-audio';
+  box.dataset.tag = name;
+  const row = document.createElement('div');
+  row.className = 'hm-audio-row';
+  const tag = button('@'+name,()=>insert(name),'Insert @'+name+' in prompt');
+  const filename = basename(c.path).replace(/^\d{13}_/, '');
+  const pick = button(filename,()=>chooseSpeech(c),'Replace @'+name);
+  const tip = () => {
+    tag.title = '@'+name+' · '+Number(c.at).toFixed(3)+'–'+endsAt(c).toFixed(3)+' s in the clip · Click to insert';
+    pick.title = filename+' · Click to replace @'+name;
+  };
+  tip();
+  row.append(tag,pick,button('×',()=>{
+    recipe.audio = clips().filter(x=>x!==c);
+    if (!recipe.audio.length) delete recipe.audio;
+    changed();
+  },'Remove @'+name));
+  const player = document.createElement('audio');
+  player.controls = true;
+  player.preload = 'metadata';
+  player.setAttribute('aria-label','Listen to @'+name);
+  player.src = '/file?path='+encodeURIComponent(c.path);
+  player.onplay = () => {
+    if (player.currentTime<c.in || player.currentTime>=c.out) player.currentTime=c.in;
+  };
+  player.ontimeupdate = () => { if (player.currentTime>=c.out) player.pause(); };
+  fetch('/file/exists?path='+encodeURIComponent(c.path)).then(r=>r.json()).then(v=>{
+    if (!box.isConnected || v.exists !== false) return;
+    missing.add(c.path);
+    pick.textContent = 'Locate file… '+basename(c.path);
+    check();
+  }).catch(()=>{});
+  const timing = document.createElement('div');
+  timing.className = 'hm-timing';
+  for (const [k,title] of [['in','File in (s)'],['out','File out (s)'],['at','Play at (s)']]) {
+    const label = document.createElement('label');
+    label.textContent = title;
+    const field = document.createElement('input');
+    field.type='number'; field.step='any'; field.value=c[k];
+    field.setAttribute('aria-label','@'+name+' '+title);
+    field.oninput=()=>{
+      c[k] = field.value==='' ? '' : field.valueAsNumber;
+      tip();
+      changed(false);
+    };
+    label.append(field); timing.append(label);
+  }
+  box.append(row,player,timing);
+  return box;
+}
 function card(target, name, label) {
   const isSlot = typeof target === 'object';
   const path = isSlot ? target.path : recipe[target];
@@ -289,6 +392,9 @@ function draw() {
   el('hmAnchors').replaceChildren(card('start','start','First frame'),card('end','end','Last frame'));
   el('hmRefs').replaceChildren(...visible().map(s=>card(s,'image'+s.id,'Image '+s.id)));
   el('hmVideo').replaceChildren(card('video','video1','Video previs'));
+  el('hmAudio').replaceChildren(...clips().map(audioCard));
+  el('hmAddAudio').disabled = clips().length >= 3;
+  el('hmAudioHelp').hidden = !clips().length;
   const parked = recipe.refs.slice(recipe.count).filter(s=>s.path).map(s=>'@image'+s.id);
   el('hmParked').hidden = !parked.length;
   el('hmParked').textContent = 'Saved outside the active slots · ' + parked.join(', ');
@@ -303,6 +409,7 @@ function restore(data) {
     const slots = data.refs.map(s=>({...s}));
     slots.push(...recipe.refs.filter(s=>!slots.some(other=>other.id===s.id)));
     recipe = {...recipe, ...data, refs:slots};
+    if (data.audio) recipe.audio = data.audio.map(c=>({...c}));
   }
   draw();
   sync();
@@ -331,6 +438,7 @@ el('hmCount').onchange = () => {
   changed();
 };
 el('hmAdd').onclick = () => selectFiles(null);
+el('hmAddAudio').onclick = () => chooseSpeech(null);
 el('hmCheck').onclick = () => { missing.clear(); draw(); estimate(true); };
 for (const [id,side] of [['hmIn','in'],['hmOut','out']]) {
   el(id).oninput = () => {

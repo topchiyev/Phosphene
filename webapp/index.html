@@ -1231,6 +1231,10 @@
                  BOOT.tier.extend_max_dim) on boot and on every mode switch
                  into Extend, so it's said BEFORE Generate every time. -->
             <div class="hint" id="extendClampNote" style="margin-bottom:6px" data-ltx-only></div>
+            <label class="v2a-only scene-sound-toggle">
+              <input type="checkbox" id="separateSceneAudio" checked>
+              Save silent video + separate scene WAV (ambience and effects only)
+            </label>
             <select id="extendSrcSelect" class="clip-pick-select" hidden tabindex="-1" aria-hidden="true" onchange="document.getElementById('video_path').value=this.value"></select>
             <div class="clip-pick" id="clipPickExtend" data-input="video_path" data-select="extendSrcSelect">
               <div class="clip-pick-row">
@@ -1611,6 +1615,16 @@
               </div>
               <small>Choose 2–15 seconds. Motion is fitted to the clip length. Source audio is ignored.</small>
             </div>
+            <section id="hmDialogue" aria-label="Recorded dialogue">
+              <div class="hm-row"><strong>Recorded dialogue</strong><button id="hmAddAudio" type="button">Add speech…</button></div>
+              <small>Up to 3 files · WAV, MP3, M4A or FLAC · under 64 MiB each</small>
+              <div id="hmAudio"></div>
+              <div id="hmAudioHelp" hidden>
+                <label class="scene-sound-toggle"><input type="checkbox" id="hmGuideOnly" checked>Use dialogue for lip-sync only</label>
+                <small>Exports silent video. Use Add sound on the selected take for a separate effects WAV. Uncheck to include the recordings. Link speakers with “@image1 says @audio1”. Multi-speaker sync is experimental.</small>
+              </div>
+              <small id="hmOverlap" hidden>These lines overlap and will play together.</small>
+            </section>
             <small id="hmExperiment" hidden>Experimental · frames and previs may guide the camera in different directions.</small>
             <div class="hm-row hm-status">
               <span id="hmMemory" role="status" aria-live="polite"></span>
@@ -5042,6 +5056,8 @@ The last line" data-i18n-placeholder="musicLyricsRaw.placeholder.verse_write_the
                  form says so here and offers the install (/a2v/separator). -->
             <div class="music-pack-note" id="audioStudioStemStatus" role="status" style="margin-top:6px;display:none"></div>
             <div class="help-pop" id="a2vStemHelp" hidden data-i18n="pagesA.a2v_voice_only_help">Separates the singer from the band before the model listens. The finished clip still plays the full mix. About 20 s, once per song.</div>
+            <label class="scene-sound-toggle"><input type="checkbox" id="audioStudioGuideOnly" checked>Use dialogue for lip-sync only</label>
+            <small>Exports silent video. Use H3 Add sound on the selected take, or enable LTX Add scene sound below to save a separate WAV now. Uncheck to include the voice.</small>
             <div id="audioStudioSceneSoundPanel" class="mf-cell">
               <div class="pa-check-row"><label class="scene-sound-toggle"><input type="checkbox" id="audioStudioSceneSound" onchange="audioStudioDurationChanged()">
                 <span data-i18n="pagesA.a2v_scene_sound">Add scene sound</span>

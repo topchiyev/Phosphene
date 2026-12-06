@@ -18724,3 +18724,12 @@ body.hm-on #picturesSection, body.hm-on #h3RefSection { display: none !important
 #hmMemory { flex: 1; }
 #hmMemory.hm-warning, #hmError { color: #f3bc67; overflow-wrap: anywhere; }
 html[data-theme="light"] #hmMemory.hm-warning, html[data-theme="light"] #hmError { color: #8b4800; }
+
+#hmDialogue { min-width: 0; border-top: 1px solid var(--border); padding-top: 8px; }
+.hm-audio { display: grid; gap: 5px; min-width: 0; margin: 8px 0; padding: 7px; border: 1px solid var(--border); border-radius: 8px; }
+.hm-audio-row { display: grid; gap: 5px; grid-template-columns: auto minmax(0,1fr) auto; }
+.hm-audio-row button:nth-child(2) { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.hm-audio audio { width: 100%; height: 34px; min-width: 0; }
+.hm-timing { display: grid; gap: 6px; grid-template-columns: repeat(3,minmax(0,1fr)); }
+.hm-timing input { display: block; width: 100%; min-width: 0; }
+#hmOverlap { color: #f3bc67; }

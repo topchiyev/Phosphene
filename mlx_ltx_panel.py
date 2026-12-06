@@ -44525,6 +44525,22 @@ def validate_h3_media(p: dict, media: dict) -> None:
     if bool(p.get("h3_refs")) != bool(refs or media["video"]):
         raise ValueError("The saved model and reference files disagree. Reopen the media editor.")
     h3_refs.resolve_tags(p.get("prompt") or "", media)
+    if media.get("audio"):
+        frames = int(p.get("frames") or 124)
+        if frames > 124 or p.get("h3_chain_windows", 1) > 1:
+            raise ValueError("Recorded dialogue needs one clip of up to 5 seconds.")
+        if not h3_supports_audio_drive():
+            raise ValueError("Update H3 to use recorded dialogue.")
+        if p.get("voice_route") in ("h3_reference", "voice_pass", "conversion"):
+            raise ValueError("Recorded dialogue cannot be combined with a voice replacement.")
+        for c in media["audio"]:
+            path = Path(c["path"]).resolve()
+            if not path.is_file() or not path.is_relative_to(UPLOADS.resolve()):
+                raise ValueError(f"@audio{c['id']}: upload {path.name} again.")
+            if c["out"] > h3_refs.audio_duration(path, FFPROBE) + .001:
+                raise ValueError(f"@audio{c['id']}: trim extends beyond the recording.")
+            if c["at"] + c["out"] - c["in"] > frames / 24 + .001:
+                raise ValueError(f"@audio{c['id']}: trim the line or move it earlier.")
     if p.get("h3_refs") and (int(p.get("frames") or 124) > 124 or p.get("h3_chain_windows", 1) > 1):
         raise ValueError("Choose a single clip of up to 5 seconds for References.")
     if p.get("voice_route") == "h3_reference" and (len(refs) > 2 or media["video"]):
@@ -44571,7 +44587,7 @@ def h3_media_estimate(data: dict) -> dict:
     p = dict(engine="h3", mode="t2v", prompt=str(data.get("prompt") or "Shot"),
              frames=frames, h3_refs=use_refs)
     validate_h3_media(p, media)
-    if not use_refs and not (media["start"] or media["end"]):
+    if not use_refs and not (media["start"] or media["end"] or media.get("audio")):
         return {"verdict": "standard"}
     paths, pack = h3_paths(), h3_refs_paths()
     if use_refs and not pack["files_ok"]:
@@ -44595,6 +44611,10 @@ def h3_media_estimate(data: dict) -> dict:
         for key, flag in (("start", "--first-frame"), ("end", "--last-frame")):
             if media[key]:
                 cmd.extend([flag, media[key]])
+        if media.get("audio"):
+            mix = Path(directory) / "dialogue.wav"
+            h3_refs.mix_dialogue(media["audio"], frames, mix, FFMPEG)
+            cmd.extend(["--audio-drive", str(mix)])
         return h3_admission_check(cmd, None, str(H3_ROOT))
 
 
@@ -46110,6 +46130,8 @@ def make_job(form: dict[str, list[str]] | dict[str, str], *,
                              else ""),
             # References: the switch and pictures 2 and 3.
             "h3_media": media,
+            "separate_audio": (f("separate_audio", "").lower() in ("on", "true", "1", "yes")
+                               and (mode_in in ("a2v", "v2a") or bool(media and media.get("audio")))),
             "h3_refs": bool(_h3_refs and _engine == "h3" and mode_in in h3_refs.MODES),
             "h3_reference2": (_h3_reference2 if (_h3_refs and _engine == "h3" and mode_in in h3_refs.MODES)
                               else ""),
@@ -46750,7 +46772,8 @@ def make_job(form: dict[str, list[str]] | dict[str, str], *,
     _voice_library = VoiceLibrary(STATE_DIR)
     try:
         _lib_chars = list_library_characters()
-        _saved_voice = resolve_render_voice(_voice_library, form, _lib_chars, _character_id)
+        _recorded = bool(media and media.get("audio"))
+        _saved_voice = None if _recorded else resolve_render_voice(_voice_library, form, _lib_chars, _character_id)
         _route = f("voice_method", "voice_pass")
         if _route not in ("voice_pass", "h3_reference", "conversion"):
             raise ValueError("Unknown voice method")
@@ -46832,7 +46855,7 @@ def make_job(form: dict[str, list[str]] | dict[str, str], *,
             elif _route == "conversion":
                 job["params"]["voice_sample"] = _saved_voice["sample_path"]
                 job["params"]["voice_route"] = "conversion"
-        if ((_engine == "h3" and _route == "voice_pass") or _ltx_multi_voice) and not _no_voice_flag:
+        if ((_engine == "h3" and _route == "voice_pass") or _ltx_multi_voice) and not _no_voice_flag and not _recorded:
             if _ltx_multi_voice:
                 _old_audio = {c.get("audio_lora_path") for c in list_characters() if c.get("audio_lora_path")}
                 if _old_audio:
@@ -49966,7 +49989,15 @@ def h3_memory_hold(job: dict | None, cmd: list[str], env: dict | None,
 
 
 
-def run_h3_job_inner(job: dict) -> None:
+def run_h3_job_inner(job: dict, sound_work=None) -> None:
+    media = h3_refs.parse_media(job["params"].get("h3_media"))
+    if media and media.get("audio"):
+        with tempfile.TemporaryDirectory(prefix="h3-dialogue-") as directory:
+            return _render_h3_job(job, Path(directory) / "dialogue.wav", sound_work)
+    return _render_h3_job(job, sound_work=sound_work)
+
+
+def _render_h3_job(job: dict, dialogue_mix=None, sound_work=None) -> None:
     """Render one job on the Hailuo H3 engine (optional subprocess pack).
 
     Shape mirrors run_train_job_inner: build an argv, spawn it in its OWN
@@ -50516,8 +50547,11 @@ def run_h3_job_inner(job: dict) -> None:
         # One prompt for the whole clip on these modes; a shot list belongs to
         # a chained Text/Image/Keyframes render.
         chain_prompts = []
-    if mode == "a2v":
+    if mode == "a2v" or dialogue_mix is not None:
         prompt = h3_a2v_prompt(prompt)
+    if sound_work and mode == "v2a":
+        import scene_sound
+        prompt = scene_sound.sound_prompt(prompt, video_locked=True)
     # Prompt guards (h3_prompt_guards.py): ellipses inside <d> become , or .,
     # and a sentence each against a line being sung (#68), rings invented on
     # bare hands (#86) and dialogue nouns appearing on screen (#81) — only
@@ -50538,6 +50572,9 @@ def run_h3_job_inner(job: dict) -> None:
     if _guards_applied:
         push("[h3] prompt guards: " + ", ".join(_guards_applied))
     mode_argv: list[str] = plan["argv"]
+    if dialogue_mix is not None:
+        h3_refs.mix_dialogue(media["audio"], window_frames, dialogue_mix, FFMPEG)
+        mode_argv += ["--audio-drive", str(dialogue_mix)]
     if media:
         if media["start"]:
             first_frame = _h3_fit_first_frame(Path(media["start"]), width, height, job["id"], _job_crop_focus(p))
@@ -50581,13 +50618,16 @@ def run_h3_job_inner(job: dict) -> None:
         OUTPUT,
         _descriptive_filename(p.get("label") or "", prompt, fallback="h3") + "_h3",
     )
+    delivery_path = out_path
+    if sound_work:
+        out_path = sound_work / delivery_path.name
     metrics_dir = STATE_DIR / "h3_metrics"
     metrics_path = metrics_dir / f"{job['id']}.json"
     try:
         metrics_dir.mkdir(parents=True, exist_ok=True)
     except OSError:
         pass
-    job["raw_path"] = str(out_path)
+    job["raw_path"] = str(delivery_path)
 
     # The shot list goes to the runner as a FILE, not as a ' ||| '-separated
     # argv string. Both spellings are accepted by `parse_chain_prompts`; the
@@ -50929,7 +50969,7 @@ def run_h3_job_inner(job: dict) -> None:
     stage_a_path = None
     if (tier.get("draft") and chain_windows == 1 and h3_supports_stage_a()
             and not _pro_draft and mode in ("t2v", "i2v")
-            and not (media and (media["end"] or media["video"]))):
+            and not (media and (media["end"] or media["video"] or media.get("audio")))):
         stage_a_path = out_path.with_suffix(".stage_a")
         cmd += ["--save-stage-a", str(stage_a_path)]
     if turbo:
@@ -51700,7 +51740,7 @@ def run_h3_job_inner(job: dict) -> None:
     # (the user's soundtrack), Add sound (delivered on the user's video),
     # storyboard shots (the film master levels the whole cut) and benches.
     h3_sound_level = None
-    if h3_should_level_sound(mode, p):
+    if not sound_work and h3_should_level_sound(mode, p):
         h3_sound_level = h3_loudness.level_clip(FFMPEG, out_path, ffprobe=FFPROBE)
         push("[h3] " + h3_loudness.describe(h3_sound_level))
 
@@ -51756,6 +51796,18 @@ def run_h3_job_inner(job: dict) -> None:
     # EXPORT_FILL_MAX_TRIM. High (1024×576) IS 16:9, so the same call comes
     # back with a pure-scale plan and neither a crop nor a pad. The native file
     # stays on disk but hidden from the gallery, exactly like the LTX path.
+    scene_meta = None
+    if sound_work:
+        import scene_sound
+        # Add Sound supplies only the effects. Keep the selected picture intact.
+        source = Path(p["video_path"]) if mode == "v2a" else out_path
+        bed = ({"source": "h3_v2a", "path": str(out_path), "prompt": prompt,
+                "frame_locked": True} if mode == "v2a" else None)
+        scene_meta = scene_sound.export_separate(
+            video=source, output=delivery_path, ffmpeg=FFMPEG, run=run_ffmpeg_tracked,
+            bed=bed, duration=probe_media_duration(source) if bed else 0)
+        out_path = delivery_path
+        push("[h3] Silent video" + (f" + {scene_meta['path']}" if scene_meta else ""))
     native_path = out_path
     final_target = out_path
     _h3_default_up = h3_default_upscale_for_tier(tier)
@@ -52044,6 +52096,8 @@ def run_h3_job_inner(job: dict) -> None:
     # actual file (_h3_partial_clip_info, set when the stop fired above), and
     # say so on the label the gallery/Load Params show.
     _partial_stop = job.get("_h3_stopped_after_window")
+    if scene_meta:
+        sidecar["scene_sound"] = scene_meta
     if _partial_stop:
         sidecar["stopped_early"] = True
         sidecar["h3"]["delivered_frames"] = _partial_stop["frames"]
@@ -53514,6 +53568,15 @@ def run_voice_job_inner(job: dict) -> None:
 
 
 def run_job_inner(job: dict) -> None:
+    if job["params"].get("separate_audio"):
+        # Both engines mux their guide internally. Keep intermediates out of
+        # Outputs, including during alignment, cancellation and retries.
+        with tempfile.TemporaryDirectory(prefix="phosphene-sync-") as work:
+            return _run_job_inner(job, Path(work))
+    return _run_job_inner(job)
+
+
+def _run_job_inner(job: dict, sound_work=None) -> None:
     p = job["params"]
     mode = p["mode"]
     if mode in ("revoice_detect", "revoice"):
@@ -53562,7 +53625,7 @@ def run_job_inner(job: dict) -> None:
     if (p.get("engine") or "ltx").strip().lower() == "h3":
         if p.get("take"):
             return run_take_job_inner(job)
-        return run_h3_job_inner(job)
+        return run_h3_job_inner(job, sound_work)
     # Refuse before generation setup can load a helper or prepare media.
     # Saved jobs and API clients can bypass the browser's generation gate.
     if mode == "ingredients":
@@ -55061,8 +55124,9 @@ def run_job_inner(job: dict) -> None:
         desc_stem = _descriptive_filename(
             p.get("label") or "", p.get("prompt") or "", fallback="a2v"
         )
-        out_path = _unique_output_path(OUTPUT, desc_stem)
-        job["raw_path"] = str(out_path)
+        delivery_path = _unique_output_path(OUTPUT, desc_stem)
+        job["raw_path"] = str(delivery_path)
+        out_path = sound_work / delivery_path.name if sound_work else delivery_path
         # Optional reference image — when present the pipeline anchors
         # frame 0 the same way I2V does. When absent it's pure A2V.
         #
@@ -55256,7 +55320,7 @@ def run_job_inner(job: dict) -> None:
         # clip is playing an a-cappella, so the original goes back over it —
         # video stream copied, same seconds of the song the shot was rendered
         # against (Maestro's seam: condition on the stem, deliver the record).
-        if cond_audio != audio_src:
+        if cond_audio != audio_src and not sound_work:
             try:
                 a2v_mux_original_audio(
                     out_path, audio_src,
@@ -55316,6 +55380,13 @@ def run_job_inner(job: dict) -> None:
                     prompt=scene_sound.sound_prompt(p["prompt"], p.get("a2v_scene_prompt", "")),
                     frames=frames, fps=float(FPS), seed=p.get("seed_used", p["seed"]),
                     job_id=job["id"])
+        if sound_work:
+            scene_sound_meta = scene_sound.export_separate(
+                video=out_path, output=delivery_path, bed=scene_sound_meta,
+                duration=frames / float(FPS), ffmpeg=FFMPEG, run=run_ffmpeg_tracked)
+            out_path = delivery_path
+            push("[a2v] Silent video" + (f" + {scene_sound_meta['path']}" if scene_sound_meta else ""))
+        elif scene_sound_on:
             scene_sound_meta["mix"] = scene_sound.mix(
                 video=out_path, voice=audio_src, bed=scene_sound_meta["path"],
                 start=a2v_params["audio_start_time"], duration=frames / float(FPS),
@@ -55324,7 +55395,8 @@ def run_job_inner(job: dict) -> None:
         sidecar = {
             "output": str(out_path), "raw_output": str(out_path),
             "lipsync_score": a2v_lipsync_score,
-            "lipsync_score_audio": "voice_before_scene_mix" if scene_sound_on else "delivered_audio",
+            "lipsync_score_audio": ("guide" if sound_work else
+                                    "voice_before_scene_mix" if scene_sound_on else "delivered_audio"),
             "scene_sound": scene_sound_meta,
             "lipsync_align": ltx_lipsync_align,
             "params": {**p, "command": action, "audio": audio_src,
@@ -56737,8 +56809,9 @@ def worker_loop() -> None:
                         import ming_image_service
                         ming_image_service.evict()
                     run_job_inner(job)
-                    run_job_voice_pass(job)
-                    convert_job_voice(job)
+                    if not job["params"].get("separate_audio"):
+                        run_job_voice_pass(job)
+                        convert_job_voice(job)
                 finally:
                     _JOB_CTX.job = None
             job["status"] = "done"

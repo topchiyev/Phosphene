@@ -279,8 +279,77 @@ def parse_media(raw) -> dict | None:
         raise ValueError("Invalid previs trim points.")
     if video and not 1.999 <= end - begin <= 15.001:
         raise ValueError("Select 2–15 seconds of previs.")
-    return {"v": 1, "refs": refs, "count": count, "start": path(data.get("start", "")),
-            "end": path(data.get("end", "")), "video": video, "in": begin, "out": end}
+    media = {"v": 1, "refs": refs, "count": count, "start": path(data.get("start", "")),
+             "end": path(data.get("end", "")), "video": video, "in": begin, "out": end}
+    clips = data.get("audio", [])
+    if not isinstance(clips, list) or len(clips) > 3:
+        raise ValueError("Choose up to three dialogue files.")
+    ids = set()
+    for clip in clips:
+        key = clip.get("id") if isinstance(clip, dict) else None
+        if type(key) is not int or not 1 <= key <= 3 or key in ids:
+            raise ValueError("Each dialogue clip needs its own ID from 1 to 3.")
+        ids.add(key)
+        src = path(clip.get("path", ""))
+        try:
+            lo, hi, at = (float(clip[k]) for k in ("in", "out", "at"))
+        except (KeyError, TypeError, ValueError, OverflowError):
+            raise ValueError(f"@audio{key}: set the trim and placement in seconds.") from None
+        if not src or not (0 <= lo < hi <= 86400 and hi - lo >= .0499 and 0 <= at <= 124 / 24):
+            raise ValueError(f"@audio{key}: invalid dialogue file or timing.")
+        media.setdefault("audio", []).append({"id": key, "path": src, "in": lo, "out": hi, "at": at})
+    return media
+
+
+AUDIO_FORMATS = {".mp3": "mp3", ".wav": "wav", ".m4a": "mov", ".flac": "flac"}
+
+
+def audio_duration(src, ffprobe):
+    fmt = AUDIO_FORMATS.get(Path(src).suffix.lower())
+    if not fmt:
+        raise ValueError("Choose WAV, MP3, M4A or FLAC.")
+    try:
+        info = json.loads(subprocess.check_output([
+            str(ffprobe), "-v", "error", "-protocol_whitelist", "file,pipe", "-f", fmt,
+            "-select_streams", "a:0", "-show_entries", "stream=duration:format=duration",
+            "-of", "json", str(src)], timeout=15, stderr=subprocess.DEVNULL))
+        duration = float(info["streams"][0].get("duration") or info["format"]["duration"])
+        if .05 <= duration <= 86400:
+            return duration
+    except (OSError, subprocess.SubprocessError, KeyError, IndexError, ValueError):
+        pass
+    raise ValueError("Choose a readable audio file at least 0.05 seconds long.")
+
+
+def mix_dialogue(clips, frames, dest, ffmpeg):
+    """One held H3 soundtrack. Keep pauses and speed, attenuate only to avoid clipping."""
+    import wave
+    import numpy as np
+    rate = 32000
+    mix = np.zeros((round(frames * rate / 24), 2), dtype=np.float32)
+    for c in clips:
+        duration = c["out"] - c["in"]
+        offset = round(c["at"] * rate)
+        if offset + round(duration * rate) > len(mix) + 32:
+            raise ValueError(f"@audio{c['id']} extends past the clip. Trim it first.")
+        try:
+            raw = subprocess.check_output([
+                str(ffmpeg), "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe",
+                "-f", AUDIO_FORMATS[Path(c["path"]).suffix.lower()], "-ss", str(c["in"]),
+                "-i", c["path"], "-t", str(duration), "-map", "0:a:0", "-vn",
+                "-ar", str(rate), "-ac", "2", "-f", "f32le", "-"],
+                timeout=20, stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ValueError(f"Cannot decode @audio{c['id']}. Try a PCM WAV.") from exc
+        samples = np.frombuffer(raw, dtype="<f4").reshape(-1, 2)
+        n = min(len(samples), len(mix)-offset, round(rate*duration))
+        if n <= 0 or n/rate < duration-.1 or not np.isfinite(samples).all():
+            raise ValueError(f"@audio{c['id']}: check the selected interval.")
+        mix[offset:offset+n] += samples[:n]
+    mix /= max(1.0, float(np.abs(mix).max()))
+    with wave.open(str(dest), "wb") as output:
+        output.setparams((2, 2, rate, 0, "NONE", ""))
+        output.writeframes(np.rint(mix*32767).astype("<i2").tobytes())
 
 
 def active_refs(media):
@@ -293,6 +362,9 @@ def resolve_tags(text, media):
     mapping = {tag: f"<Picture {i}>" for i, tag in enumerate(tags, 1)}
     if media["video"]:
         mapping["video1"] = "<Video 1>"
+    for c in media.get("audio", []):
+        stop = c["at"] + c["out"] - c["in"]
+        mapping[f"audio{c['id']}"] = f"the recorded line from {c['at']:.3f} to {stop:.3f} seconds"
 
     def resolve(match):
         key = match[1].lower()
@@ -300,7 +372,7 @@ def resolve_tags(text, media):
             raise ValueError(f"{match[0]} has no active file. Restore the slot or edit the prompt.")
         return mapping[key]
 
-    return re.sub(r"(?<![\w@])@(start|end|image\d+|video\d+)\b", resolve, text, flags=re.I | re.ASCII)
+    return re.sub(r"(?<![\w@])@(start|end|image\d+|video\d+|audio\d+)\b", resolve, text, flags=re.I | re.ASCII)
 
 
 def previs_args(media):

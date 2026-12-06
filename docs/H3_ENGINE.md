@@ -548,6 +548,17 @@ guide motion. Select a 2–15 second interval to fit to a single output window
 of up to five seconds. Combined frame and video conditioning is experimental.
 Hover over a thumbnail to see its model label. Click its tag to insert
 `@image1` through `@image9`, `@start`, `@end` or `@video1`.
+
+**Recorded dialogue → Add speech** accepts up to three WAV, MP3, M4A or
+FLAC files under 64 MiB each. File in/out select a source interval. Play at
+sets its start in a single output clip (up to five seconds). The editor
+places new lines sequentially. Overlapping lines play together. Gaps stay
+silent. The local 32 kHz stereo mix drives H3 via `--audio-drive` and
+replaces generated audio and voice passes. Use e.g. “The woman from
+`@image1` speaks `@audio1`. The man from `@image2` replies with `@audio2`.”
+The three audio tags expand to time intervals in the shared soundtrack.
+Speaker assignment and lip-sync with multiple references are experimental.
+
 With pictures or a video reference, this mode uses the
 separate `h3-ref2va-q8` pack and Pika's public `ref2va/adapter.safetensors`.
 **Get References** builds missing assets in the Hailuo H3 models folder. An

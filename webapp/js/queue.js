@@ -183,6 +183,7 @@ function h3FinishFieldsFromSidecar(p, tierKey) {
     // References carry over too: the same pictures on the same model.
     h3_refs: p.h3_refs === true,
     h3_media: p.h3_media,
+    separate_audio: p.separate_audio,
     h3_reference2: (typeof p.h3_reference2 === 'string') ? p.h3_reference2 : '',
     h3_reference3: (typeof p.h3_reference3 === 'string') ? p.h3_reference3 : '',
     // The shot list carries over, and it is safe to: Finish means SAME LENGTH,
@@ -369,6 +370,7 @@ async function h3FinishActive() {
     try { pickerSetImage('h3_reference', fields.h3_reference || '', { snapAspect: false }); } catch (e) {}
   }
   if (typeof _h3RefsRestore === "function") _h3RefsRestore(fields.h3_refs, fields.h3_reference2, fields.h3_reference3, fields.h3_media);
+  if (fields.h3_media?.audio?.length) document.getElementById('hmGuideOnly').checked = !!fields.separate_audio;
   // Shape LAST of the H3 controls: setH3Tier stamps width/height/frames/steps
   // from the cell table, so anything geometry-related set after it would be
   // fighting the source of truth. The LENGTH inside `fields.h3_tier` is the
@@ -10268,6 +10270,8 @@ async function loadParams(recipe) {
       } catch (e) {}
     }
     if (typeof _h3RefsRestore === "function") _h3RefsRestore(p.h3_refs === true, p.h3_reference2, p.h3_reference3, p.h3_media);
+    if (p.h3_media?.audio?.length) document.getElementById('hmGuideOnly').checked = !!p.separate_audio;
+    if (p.mode === 'v2a') document.getElementById('separateSceneAudio').checked = !!p.separate_audio;
     if (typeof setH3Steps === 'function') {
       // A Best clip made on the full sampler, where Best would now run
       // lightx2v v1.3 (High, Text/Image): pin the count it ran, so Load
@@ -10567,6 +10571,8 @@ function renderOutputInfoBody(path, data) {
     <dl class="oi-grid">
       ${formatBits.length ? `<dt>${T('queue.format', 'Format')}</dt><dd>${formatBits.join('  ·  ')}</dd>` : ''}
       ${p.frames != null ? `<dt>${T('queue.frames', 'Frames')}</dt><dd>${p.frames}</dd>` : ''}
+      ${p.separate_audio ? '<dt>Video sound</dt><dd>Silent</dd>' : ''}
+      ${data.scene_sound?.separate ? `<dt>Scene WAV</dt><dd>${escapeHtml(data.scene_sound.path)}</dd>` : ''}
     </dl>
   </div>`;
 
@@ -11314,6 +11320,11 @@ function _prepareAndValidateVideoForm(fd, opts) {
   const modeNow = String(fd.get('mode') || (typeof currentMode !== 'undefined' ? currentMode : '') || 't2v');
 
   const media = globalThis.h3Media?.snapshot();
+  if (modeNow === 'v2a') {
+    fd.set('separate_audio', document.getElementById('separateSceneAudio').checked ? '1' : '0');
+  } else if (media?.audio?.length) {
+    fd.set('separate_audio', document.getElementById('hmGuideOnly').checked ? '1' : '0');
+  }
   if (media) {
     const error = h3Media.check();
     if (error) { sayWarn(error); return false; }
@@ -11457,7 +11468,7 @@ function _prepareAndValidateVideoForm(fd, opts) {
   const voiceChoice = String(fd.get('voice_id') || 'inherit').trim();
   const voiceMethod = String(fd.get('voice_method') || 'voice_pass').trim();
   const noVoiceChecked = !!(document.getElementById('noVoice') && document.getElementById('noVoice').checked);
-  if (!noVoiceChecked && voiceChoice !== 'default' && typeof globalThis.voicesLookup === 'function') {
+  if (!media?.audio?.length && !noVoiceChecked && voiceChoice !== 'default' && typeof globalThis.voicesLookup === 'function') {
     const charForVoice = String(fd.get('voice_character_id') || fd.get('character_id') || '').trim();
     const vRec = globalThis.voicesLookup(voiceChoice, charForVoice);
     if (vRec) {
@@ -11776,6 +11787,7 @@ function _draftSnapshot() {
     v: 1,
     ...(globalThis.h3Media?.active() ? {
       engine: 'h3', h3_media: h3Media.snapshot(), h3_refs: !!(h3Media.used().length || h3Media.snapshot().video),
+      separate_audio: document.getElementById('hmGuideOnly').checked,
       ...Object.fromEntries(['h3_tier','h3_quality','h3_length','h3_orientation','h3_steps',
         'h3_upscale','h3_lora_slot'].map(k => [k,val(k)])),
       ...Object.fromEntries(['h3_turbo','h3_tristep','h3_flex','h3_flex_turbo',

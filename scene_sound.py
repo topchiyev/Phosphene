@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import tempfile
 from pathlib import Path
 
 
@@ -43,21 +44,52 @@ _PLACE_MOUTH = re.compile(
     r"(?:river|stream|creek|estuary|harbou?r|bay|cave|tunnel|canyon)\b", re.I)
 
 
-def sound_prompt(scene: str, override: str = "") -> str:
+def sound_prompt(scene: str, override: str = "", *, video_locked: bool = False) -> str:
     # Quoted dialogue must not become a second performance in the bed.
-    context = re.sub(r'"[^"\n]*"|“[^”\n]*”', "", override or scene)
+    context = re.sub(r"<d>.*?</d>|@audio\d+", "", override or scene, flags=re.I | re.S)
+    context = re.sub(r'"[^"\n]*"|“[^”\n]*”', "", context)
     context = re.sub(r"\b(?:speaks?|says?|sings?|delivers?)\b[^.!?]*[.!?]?", "", context,
                      flags=re.I)
     context = " ".join(s for s in re.split(r"(?<=[.!?])\s+", context)
                        if not _LIPSYNC_DIRECTION.search(_PLACE_MOUTH.sub(" ", s)))
     context = " ".join(context.split())[:1800]
+    direction = ("Match physical sounds to the visible action and timing of the supplied video. "
+                 if video_locked else
+                 "An establishing view of the environment, with the camera looking away from people. ")
     return (
-        "An establishing view of the environment, with the camera looking away from people. "
+        direction +
         "Environmental field recording: layered natural ambience and physical sound effects "
         "from the surroundings. " + context + " "
         "Soundtrack: only the environment, wind, surfaces and objects appropriate to this place. "
         "No human voices, no dialogue, no singing, no narration, no music."
     )
+
+
+def export_separate(*, video: Path, output: Path, ffmpeg, run,
+                    bed: dict | None = None, duration: float = 0) -> dict | None:
+    """Publish only picture and, when requested, an un-ducked scene stem."""
+    with tempfile.TemporaryDirectory(dir=output.parent, prefix=".scene-export-") as tmp:
+        picture = Path(tmp) / "video.mp4"
+        run([str(ffmpeg), "-y", "-i", str(video), "-map", "0:v:0", "-an",
+             "-c:v", "copy", "-movflags", "+faststart", str(picture)], "Silent video")
+        if bed is None:
+            os.link(picture, output)
+            return None
+        if duration <= 0:
+            raise ValueError("Cannot determine the scene sound duration.")
+        stem = Path(tmp) / "scene.wav"
+        target = output.with_suffix(".scene.wav")
+        run([str(ffmpeg), "-y", "-i", str(bed["path"]), "-map", "0:a:0",
+             "-af", f"aresample=48000,apad,atrim=end_sample={round(duration * 48000)}",
+             "-ac", "2", "-c:a", "pcm_s16le", str(stem)], "Separate scene sound")
+        # Publish the picture last. Never overwrite an existing take or stem.
+        os.link(stem, target)
+        try:
+            os.link(picture, output)
+        except OSError:
+            target.unlink()
+            raise
+        return {**bed, "path": str(target), "separate": True}
 
 
 def generate_bed(*, helper, run, ffmpeg, model_dir, output: Path, prompt: str,
